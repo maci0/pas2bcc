@@ -173,5 +173,5 @@
 <rect x="680" y="214" width="184" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
 <path d="M680,231 V214 H864" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
 <path d="M680,231.5 H863.5 V214" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
-<text x="686" y="226.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">v0.6.0</text>
+<text x="686" y="226.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">v0.7.0</text>
 </svg>
