@@ -18,7 +18,7 @@ from pas2bcc.sema import Program, Symbol, Type
 from pas2bcc.sources import c_sources, unit_of
 from pas2bcc.translate import Output, Translator, Unsupported
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "NeFixup",
