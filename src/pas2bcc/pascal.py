@@ -127,8 +127,9 @@ ROUTINE_WORDS = frozenset(("procedure", "function", "constructor", "destructor")
 @dataclass
 class Param:
     names: list[str]
-    type: object  # a type node or None (untyped var/const)
-    mode: str  # "", "var", "const"
+    type: object  # a type node or None (untyped var/const/out)
+    mode: str  # "", "var", "const", "out"
+    default: object = None
 
 
 @dataclass
@@ -241,7 +242,9 @@ class Parser:
         if self.at("begin"):
             u.init = self.block()
         elif self.accept("initialization"):
-            u.init = ("block", self.stmts("end"))
+            u.init = ("block", self.stmts("finalization", "end"))
+            if self.accept("finalization"):
+                self.stmts("end")
             self.expect("end")
         else:
             self.expect("end")
@@ -250,8 +253,12 @@ class Parser:
 
     def uses_list(self) -> list[str]:
         names = [self.ident()]
+        if self.accept("in"):
+            self.take()
         while self.accept(","):
             names.append(self.ident())
+            if self.accept("in"):
+                self.take()
         self.expect(";")
         return names
 
@@ -330,12 +337,15 @@ class Parser:
         directives = []
         while self.peek().kind in ("name", "keyword") and self.peek().text.lower() in (
                 "far", "near", "export", "assembler", "forward", "external", "virtual", "dynamic", "override",
-                "abstract", "cdecl", "pascal", "interrupt", "inline"):
+                "abstract", "cdecl", "pascal", "stdcall", "register", "safecall", "overload", "reintroduce",
+                "message", "interrupt", "inline"):
             word = self.take().text.lower()
             if word == "external":
                 while not self.at(";"):
                     self.take()
-            if word in ("virtual", "dynamic") and self.peek().kind == "number":
+            elif word == "message":
+                self.expr()
+            elif word in ("virtual", "dynamic") and self.peek().kind == "number":
                 self.take()
             directives.append(word)
             self.expect(";")
@@ -346,7 +356,7 @@ class Parser:
         if not self.accept("("):
             return out
         while not self.accept(")"):
-            mode = (self.accept("var", "const") or Token("", "", 0)).text.lower()
+            mode = (self.accept("var", "const", "out") or Token("", "", 0)).text.lower()
             names = self.names()
             typ = None
             if self.accept(":"):
@@ -355,7 +365,8 @@ class Parser:
                     typ = ("open", self.type_())
                 else:
                     typ = self.type_()
-            out.append(Param(names, typ, mode))
+            default = self.expr() if self.accept("=") else None
+            out.append(Param(names, typ, mode, default))
             self.accept(";")
         return out
 
@@ -411,7 +422,13 @@ class Parser:
             if self.accept("of"):
                 self.expect("object")
                 of_object = True
-            return ("proc", Header(kind, "", params, result, []), of_object)
+            directives: list[str] = []
+            convs = ("cdecl", "pascal", "stdcall", "register", "safecall", "far", "near")
+            while (self.peek().kind in ("name", "keyword") and self.peek().text.lower() in convs) or (
+                    self.at(";") and self.peek(1).kind in ("name", "keyword") and self.peek(1).text.lower() in convs):
+                self.accept(";")
+                directives.append(self.take().text.lower())
+            return ("proc", Header(kind, "", params, result, directives), of_object)
         return self.simple_type()
 
     def simple_type(self) -> object:
@@ -622,16 +639,30 @@ class Parser:
         if self.accept("try"):
             body = self.stmts("except", "finally")
             kind = self.take().text.lower()
-            handler = self.stmts("end") if not self.at("end") else []
+            if kind == "except" and self.at("on"):
+                handler: list[object] = []
+                while self.accept("on"):
+                    first = self.dotted()
+                    if self.accept(":"):
+                        var_name, exc_type = first, self.dotted()
+                    else:
+                        var_name, exc_type = None, first
+                    self.expect("do")
+                    handler.append(("on", var_name, exc_type, self.stmt()))
+                    self.accept(";")
+                if self.accept("else"):
+                    handler.append(("else", self.stmts("end")))
+            else:
+                handler = self.stmts("end") if not self.at("end") else []
             self.expect("end")
             return ("try", body, kind, handler)
         if self.accept("raise"):
             return ("raise", None if self.at(";", "end", "else") else self.expr())
         if self.accept("goto"):
             return ("goto", self.take().text)
-        if self.at(";", "end", "until", "else", "except", "finally"):
+        if self.at(";", "end", "until", "else", "except", "finally", "finalization"):
             return ("empty",)
-        left = self.designator()
+        left = ("addr", self.designator()) if self.accept("@") else self.designator()
         if self.accept(":="):
             return ("assign", left, self.expr())
         return ("expr", left)

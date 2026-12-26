@@ -304,3 +304,41 @@ def test_choice_vectors_cover_the_largest_option_count_of_a_kind() -> None:
     alike, others = choice_vectors([(2, "index"), (3, "index")])
     assert alike == [(0, 0), (1, 1), (2, 2)]
     assert (0, 2) in others and not set(alike) & set(others)
+
+
+def test_parse_delphi6_launcher_constructs() -> None:
+    dpr = parse("program Launcher; uses Windows, Assets in 'ASSETS.PAS', Paint in 'PAINT.PAS'; begin end.")
+    assert dpr.uses == ["Windows", "Assets", "Paint"]
+
+    unit = parse("""unit Demo;
+interface
+type
+  TCallback = procedure(var A: PChar); cdecl;
+  TDwmFn = function(Wnd: Word): Integer; stdcall;
+procedure Run(out Code: Integer; Flag: Boolean = False); overload; stdcall;
+implementation
+procedure Run(out Code: Integer; Flag: Boolean = False);
+var
+  Fn: TDwmFn;
+begin
+  @Fn := nil;
+  try
+    Code := 0;
+  except
+    on EAbort do Code := 1;
+    on E: Exception do Code := 2;
+  else
+    Code := 3;
+  end;
+end;
+initialization
+finalization
+  Run(Code);
+end.
+""")
+    r = routines(unit)[0]
+    assert [p.mode for p in r.header.params] == ["out", ""]
+    assert r.header.params[1].default == ("name", "False")
+    assert r.body[1][0] == ("assign", ("addr", ("name", "Fn")), ("nil",))
+    assert r.body[1][1][0] == "try" and r.body[1][1][2] == "except"
+    assert [h[0] for h in r.body[1][1][3]] == ["on", "on", "else"]
