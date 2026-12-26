@@ -1067,4 +1067,69 @@ def test_program_search_paths_exclude_and_include_dpr(tmp_path: Path) -> None:
     assert "Ping();" in c_text
 
 
+def test_tp_oop_ancestor_inline_asm_short_string_and_fold_safety(tmp_path: Path) -> None:
+    sources = {
+        "ZOOFIX.PAS": """unit ZooFix;
+interface
+type
+  TBase = object
+    X: Integer;
+    constructor Init(V: Integer);
+  end;
+  TChild = object(TBase)
+    constructor Init(V: Integer);
+  end;
+  IFoo = dispinterface
+    ['{00000000-0000-0000-0000-000000000001}']
+    procedure Ping; dispid 1;
+    property Count: Integer dispid 2;
+  end;
+resourcestring
+  SGreeting = 'hi';
+implementation
+const
+  NegSum = 10 + (-3);
+constructor TBase.Init(V: Integer);
+begin
+  X := V;
+end;
+constructor TChild.Init(V: Integer);
+var
+  S: string[20];
+  R: TRect;
+  procedure LocalFwd; forward;
+  procedure LocalFwd;
+  begin
+  end;
+begin
+  TBase.Init(V + NegSum);
+  R.Assign(0, 0, 10, 10);
+  Str(V:4, S);
+  asm nop end;
+  LocalFwd;
+end;
+procedure ShortVal(S: string[20]);
+begin
+  WriteLn(S:10);
+end;
+end.
+\x1aignored trailing dos eof garbage""",
+    }
+    text, _ = _translate_unit(tmp_path, sources, "zoofix", "TChild.Init")
+    assert "TBase__Init(" in text
+    assert "TRect__Assign(0, 0, 0xA, 0xA, &R);" in text
+    assert "SysStr(V, S);" in text
+    assert "/* asm */ ;" in text
+
+    short_c, _ = _translate_unit(tmp_path, sources, "zoofix", "ShortVal")
+    assert "PStrStore(SArg, S, 20);" in short_c
+
+    # Program headers with (Input, Output), libraries with exports, and headerless programs
+    assert parse("program Demo(Input, Output); begin end.").name == "Demo"
+    assert parse("library LibDemo; procedure P; begin end; exports P; begin end.").name == "LibDemo"
+    assert parse("uses SysUtils; begin end.").name == "Program"
+    assert parse("unit Cond; {$IF True} {$ELSEIF False} {$ELSE} {$IFEND} interface implementation end.").name == "Cond"
+
+
+
 

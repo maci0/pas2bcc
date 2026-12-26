@@ -61,7 +61,17 @@ BUILTINS = {
     "double": builtin("real", 8, name="Double"), "extended": builtin("real", 10, name="Extended"),
     "comp": builtin("real", 8, name="Comp"), "tdatetime": builtin("real", 8, name="TDateTime"),
     "text": Type("file", 256, name="Text"), "textfile": Type("file", 256, name="Text"),
-    "shortstring": STRING, "ansistring": STRING,
+    "shortstring": STRING, "ansistring": STRING, "ansichar": CHAR,
+    "currency": builtin("real", 8, name="Currency"),
+    "pathstr": STRING, "dirstr": STRING, "namestr": STRING, "extstr": STRING, "comstr": STRING,
+    "registers": Type("external", 20, name="Registers"),
+    "datetime": Type("record", 12, name="DateTime"),
+    "tguid": Type("record", 16, name="TGUID"),
+    "variant": Type("external", 16, name="Variant"),
+    "olevariant": Type("external", 16, name="OleVariant"),
+    "iunknown": Type("external", 4, name="IUnknown"),
+    "idispatch": Type("external", 4, name="IDispatch"),
+    "iinterface": Type("external", 4, name="IInterface"),
     "pstring": Type("pointer", 4, target=STRING, name="PString"),
     "plongint": Type("pointer", 4, target=LONGINT, name="PLongInt"),
     "pinteger": Type("pointer", 4, target=INTEGER, name="PInteger"),
@@ -91,6 +101,10 @@ BUILTINS = {
     "pwordarray": Type("pointer", 4, target=Type("array", 32768, target=WORD, lo=0, hi=16383), name="PWordArray"),
     "pintegerarray": Type("pointer", 4, target=Type("array", 32768, target=INTEGER, lo=0, hi=16383), name="PIntegerArray"),
     "tcolor": builtin("int", 4, True, "TColor"), "tmodalresult": WORD,
+    "talignment": Type("enum", 1, name="TAlignment", lo=0, hi=2),
+    "ttextrec": Type("record", 256, name="TTextRec"),
+    "textrec": Type("record", 256, name="TextRec"),
+    "tfilerec": Type("record", 128, name="TFileRec"),
     "tshiftstate": Type("set", 1, name="TShiftState"), "tcloseaction": Type("enum", 1, name="TCloseAction"),
     "tmousebutton": Type("enum", 1, name="TMouseButton"),
     "tpoint": Type("record", 4, name="TPoint", fields={"x": (0, INTEGER), "y": (2, INTEGER)}),
@@ -118,6 +132,7 @@ BUILTINS = {
         "TIniFile", "TCustomIniFile", "TMemIniFile", "TInterfacedObject",
         "TCustomEdit", "TScrollBox", "TPaintBox", "TClass",
         "TCommonDialog", "TOpenDialog", "TSaveDialog", "TCheckBox", "TListBox", "TJPEGImage",
+        "TMenuItem", "TMainMenu", "TPopupMenu", "TView", "TGroup", "TWindow", "TDialog", "TApplication",
         "EInvalidOperation", "EOutOfResources", "EOutOfMemory", "EInOutError", "EStreamError",
         "EFOpenError", "EFCreateError", "EAbort", "EOSError", "EInvalidGraphic", "EInvalidGraphicOperation",
         "TBitmapInfoHeader", "PBitmapInfoHeader", "TBitmapInfo", "PBitmapInfo", "TBitmapCoreHeader", "TBitmapFileHeader",
@@ -131,6 +146,7 @@ BUILTINS = {
 }
 BUILTINS["ppoint"] = Type("pointer", 4, target=BUILTINS["tpoint"], name="PPoint")
 BUILTINS["prect"].target = BUILTINS["trect"]
+BUILTINS["searchrec"] = BUILTINS["tsearchrec"]
 BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "mbleft": (0, BUILTINS["tmousebutton"]),
     "mbright": (1, BUILTINS["tmousebutton"]),
@@ -331,6 +347,28 @@ BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "mb_iconquestion": (0x20, WORD),
     "idi_application": (32512, WORD), "idi_hand": (32513, WORD), "idi_question": (32514, WORD),
     "idi_exclamation": (32515, WORD), "idi_asterisk": (32516, WORD),
+    # Classic Turbo Pascal Dos/Graph/Crt constants
+    "anyfile": (0x3F, WORD), "readonly": (0x01, WORD), "hidden": (0x02, WORD),
+    "sysfile": (0x04, WORD), "volumeid": (0x08, WORD), "directory": (0x10, WORD), "archive": (0x20, WORD),
+    "detect": (0, INTEGER), "grok": (0, INTEGER), "solidfill": (1, WORD), "emptyfill": (0, WORD),
+    "solidln": (0, WORD), "dottedln": (1, WORD), "centerln": (2, WORD), "dashedln": (3, WORD),
+    "normwidth": (1, WORD), "thickwidth": (3, WORD), "defaultfont": (0, WORD), "horizdir": (0, WORD),
+    "vertdir": (1, WORD), "copyput": (0, WORD), "xorput": (1, WORD), "orput": (2, WORD), "andput": (3, WORD),
+    "black": (0, BYTE), "blue": (1, BYTE), "green": (2, BYTE), "cyan": (3, BYTE),
+    "red": (4, BYTE), "magenta": (5, BYTE), "brown": (6, BYTE), "lightgray": (7, BYTE),
+    "darkgray": (8, BYTE), "lightblue": (9, BYTE), "lightgreen": (10, BYTE), "lightcyan": (11, BYTE),
+    "lightred": (12, BYTE), "lightmagenta": (13, BYTE), "yellow": (14, BYTE), "white": (15, BYTE),
+    "blink": (128, BYTE), "co80": (3, WORD), "bw80": (2, WORD), "lastmode": (255, WORD),
+    "vgahi": (2, INTEGER), "vgamed": (1, INTEGER), "vgalo": (0, INTEGER), "egahi": (1, INTEGER),
+    "cgac0": (0, INTEGER), "cgac1": (1, INTEGER), "cgac2": (2, INTEGER), "cgac3": (3, INTEGER),
+    "evnothing": (0, WORD), "evmousedown": (1, WORD), "evmouseup": (2, WORD), "evmousemove": (4, WORD),
+    "evmouseauto": (8, WORD), "evkeydown": (0x10, WORD), "evcommand": (0x100, WORD), "evbroadcast": (0x200, WORD),
+    "cmvalid": (0, WORD), "cmquit": (1, WORD), "cmerror": (2, WORD), "cmmenu": (3, WORD),
+    "cmclose": (4, WORD), "cmzoom": (5, WORD), "cmresize": (6, WORD), "cmnext": (7, WORD),
+    "cmprev": (8, WORD), "cmhelp": (9, WORD), "cmok": (10, WORD), "cmcancel": (11, WORD),
+    "cmyes": (12, WORD), "cmno": (13, WORD), "cmdefault": (14, WORD),
+    "kbesc": (0x011B, WORD), "kbenter": (0x1C0D, WORD), "kbtab": (0x0F09, WORD),
+    "kbup": (0x4800, WORD), "kbdown": (0x5000, WORD), "kbleft": (0x4B00, WORD), "kbright": (0x4D00, WORD),
     "true": (1, BOOLEAN), "false": (0, BOOLEAN),
 }
 EXTERNAL_CLASS_SIZE = 4  # a class variable is a far pointer
@@ -761,11 +799,40 @@ class Program:
                 return fops.get(node[1])
             if not isinstance(a, int) or not isinstance(b, int):
                 return None
-            ops = {"+": a + b, "-": a - b, "*": a * b, "div": int(a / b) if b else None, "mod": a % b if b else None,
-                   "and": a & b, "or": a | b, "xor": a ^ b, "shl": a << b, "shr": a >> b,
-                   "=": int(a == b), "<>": int(a != b), "<": int(a < b), ">": int(a > b),
-                   "<=": int(a <= b), ">=": int(a >= b)}
-            return ops.get(node[1])
+            op = node[1]
+            if op == "+":
+                return a + b
+            if op == "-":
+                return a - b
+            if op == "*":
+                return a * b
+            if op == "div":
+                return int(a / b) if b else None
+            if op == "mod":
+                return a % b if b else None
+            if op == "and":
+                return a & b
+            if op == "or":
+                return a | b
+            if op == "xor":
+                return a ^ b
+            if op == "shl":
+                return (a << b) if 0 <= b <= 64 else None
+            if op == "shr":
+                return (a >> b) if 0 <= b <= 64 else None
+            if op == "=":
+                return int(a == b)
+            if op == "<>":
+                return int(a != b)
+            if op == "<":
+                return int(a < b)
+            if op == ">":
+                return int(a > b)
+            if op == "<=":
+                return int(a <= b)
+            if op == ">=":
+                return int(a >= b)
+            return None
         if kind == "call" and node[1][0] == "name":
             fn = node[1][1].lower()
             if len(node[2]) == 1:
