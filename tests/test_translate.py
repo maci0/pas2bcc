@@ -652,9 +652,12 @@ end.
     assert "uint8_t Pad0[16]; uint16_t val;" in cout.structs["TCustom"]
     assert "((struct TCustom *)Self)->val = V;" in custom
 
-    # 1-arg FreeMem (Delphi 2+) raises Unsupported cleanly rather than IndexError
-    r_bad = parse("unit B; interface implementation procedure P(X: Pointer); begin FreeMem(X); end; end.")
-    with pytest.raises(Unsupported, match="FreeMem without size"):
+    # 1-arg FreeMem (Delphi 2+) lowers to SysFreeMem; 0-arg raises Unsupported
+    r_one = parse("unit B; interface implementation procedure P(X: Pointer); begin FreeMem(X); end; end.")
+    one_c = Translator(p, "vcldemo", routines(r_one)[0], Output(), lambda _s: True).translate()
+    assert "SysFreeMem(X);" in one_c
+    r_bad = parse("unit B; interface implementation procedure P(X: Pointer); begin FreeMem(); end; end.")
+    with pytest.raises(Unsupported, match="FreeMem arguments"):
         Translator(p, "vcldemo", routines(r_bad)[0], Output(), lambda _s: True).translate()
 
 
@@ -919,5 +922,149 @@ end.
     assert "TMain__Handler(Obj, TObject__AsClass(Obj, TMain_VMT));" in text
     assert "SysRaise(" in text and "SysReRaise();" in text
     assert "void *E = ExceptObject;" in text
+
+
+def test_dynamic_arrays_sets_properties_and_method_ptrs(tmp_path: Path) -> None:
+    sources = {
+        "MODERN.PAS": """unit Modern;
+interface
+uses SysUtils, Classes, Graphics, Windows;
+type
+  TIntArr = array of Integer;
+  TAction = procedure;
+  TCallback = procedure(X: Integer) of object;
+  TPointRec = record X, Y: Integer; end;
+  PPointRec = ^TPointRec;
+  TWidget = class(TCustomControl)
+  private
+    FVal: Integer;
+    procedure SetVal(V: Integer);
+    procedure OnTick(X: Integer);
+  public
+    property Val: Integer read FVal write SetVal;
+    procedure Run(CB: TCallback; Act: TAction; P: PPointRec; Raw: Pointer; var Buf);
+    procedure ShortImpl(A, B: Integer);
+  end;
+function SplitDefault(const A: string; const B: string = 'ok'): string;
+implementation
+const
+  GoodBytes = [1, 2, 5];
+  Url = 'http://x/' + 'v' + '/';
+function SplitDefault(const A, B: string): string;
+begin
+  Result := A + B;
+end;
+function Helper(X: Integer): Integer;
+begin
+  Result := X + 1;
+end;
+procedure TWidget.SetVal(V: Integer);
+begin
+  FVal := V;
+end;
+procedure TWidget.OnTick(X: Integer);
+begin
+  FVal := X;
+end;
+procedure TWidget.ShortImpl;
+begin
+  FVal := A + B;
+end;
+procedure TWidget.Run(CB: TCallback; Act: TAction; P: PPointRec; Raw: Pointer; var Buf);
+const
+  Labels: array[0..1] of PChar = ('ONE', 'TWO');
+  Origin: TPointRec = (X: 3; Y: 4);
+var
+  Arr, Sub: TIntArr;
+  BigSet: set of Byte;
+  R: Real;
+  S: string;
+  SR: TSearchRec;
+  Flush: TAction;
+  N: Integer;
+  TI: Pointer;
+begin
+  Val := 7;
+  SetLength(Arr, 4);
+  Sub := Copy(Arr, 1, 2);
+  N := Length(Arr) + Low(Arr) + High(Arr) + P.X + Origin.Y;
+  Include(BigSet, 42);
+  Exclude(BigSet, 42);
+  if (Byte(N) in GoodBytes + [9]) and (csOpaque in ControlStyle) then
+    Invalidate;
+  while SysUtils.GetEnvironmentVariable('X') <> '' do
+    Break;
+  repeat
+    S := SplitDefault('a') + Url;
+  until Trim(S) <> '';
+  if (Self is Graphics.TBitmap) or (Self is ClassType) then
+    S := Format('%d %s', [N, Labels[0]]);
+  CB(N);
+  Act;
+  @Flush := GetProcAddress(HInstance, 'Flush');
+  Classes.AllocateHWnd(OnTick);
+  RegisterIntegerConsts(TypeInfo(TColor), Helper, Helper);
+  TI := SR.FindData;
+  R := 1.5;
+  N := Round(R + 1.0);
+  Move(Buf, Raw^, 4);
+end;
+end.
+""",
+    }
+    text, out = _translate_unit(tmp_path, sources, "modern", "TWidget.Run")
+    assert "TWidget__SetVal(7, Self);" in text
+    assert "DynArraySetLength(&Arr, 4);" in text
+    assert "DynArrayCopy(Arr, 1, 2)" in text
+    assert "DynArrayLength(Arr)" in text
+    assert "(*P).x" in text
+    assert "BigSet)[0x2A >> 3] |= " in text and "BigSet)[0x2A >> 3] &= ~" in text
+    assert "SysGetEnvironmentVariable(" in text
+    assert "SplitDefault(" in text
+    assert "TObject__InheritsFrom(Self, TBitmap_VMT)" in text
+    assert "TObject__ClassType(Self)" in text
+    assert "CB.Code)(N, CB.Self);" in text
+    assert "Act)();" in text
+    assert "MakeMethod((void *)TWidget__OnTick, Self)" in text
+    assert "TColor_TypeInfo" in text and "(void *)Helper" in text
+    assert "TSearchRecWin32" in text
+    assert "DoubleFromReal(R)" in text
+    assert "TCustomControl__Invalidate(Self);" in text
+    assert "Labels" in text and '"ONE"' in text
+
+    short_c, _ = _translate_unit(tmp_path, sources, "modern", "TWidget.ShortImpl")
+    assert "->fval = A + B;" in short_c
+
+
+def test_program_search_paths_exclude_and_include_dpr(tmp_path: Path) -> None:
+    main_dir = tmp_path / "main"
+    extra_dir = tmp_path / "extra"
+    main_dir.mkdir()
+    extra_dir.mkdir()
+    (main_dir / "APP.DPR").write_text(
+        "program App; uses Extra; procedure Go; begin Ping; end; begin Go; end.\n",
+        encoding="latin-1",
+    )
+    (main_dir / "SKIPME.PAS").write_text(
+        "unit SkipMe; interface implementation end.\n",
+        encoding="latin-1",
+    )
+    (extra_dir / "EXTRA.PAS").write_text(
+        "unit Extra; interface procedure Ping; implementation procedure Ping; begin end; end.\n",
+        encoding="latin-1",
+    )
+    prog = Program(
+        main_dir,
+        entry_dpr="APP.DPR",
+        search_paths=(extra_dir,),
+        exclude=("skipme",),
+        include_program=True,
+    )
+    assert "app" in prog.units and "extra" in prog.units and "skipme" not in prog.units
+    app_u = prog.units["app"]
+    go = next(r for r in app_u.implementation if isinstance(r, Routine) and r.header.name == "Go")
+    c_text = Translator(prog, "app", go, Output(), lambda _s: True).translate()
+    assert "Ping();" in c_text
+
 
 

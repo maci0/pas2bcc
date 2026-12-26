@@ -6,11 +6,12 @@ names become `external` types resolved lazily via `oracle.py`.
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pas2bcc.pascal import Header, Routine, Unit, parse
+from pas2bcc.pascal import Header, Param, Routine, Unit, parse
 
 
 @dataclass(eq=False)
@@ -62,18 +63,40 @@ BUILTINS = {
     "text": Type("file", 256, name="Text"), "textfile": Type("file", 256, name="Text"),
     "shortstring": STRING, "ansistring": STRING,
     "pstring": Type("pointer", 4, target=STRING, name="PString"),
+    "plongint": Type("pointer", 4, target=LONGINT, name="PLongInt"),
+    "pinteger": Type("pointer", 4, target=INTEGER, name="PInteger"),
+    "pword": Type("pointer", 4, target=WORD, name="PWord"),
+    "pbyte": Type("pointer", 4, target=BYTE, name="PByte"),
+    "pcardinal": Type("pointer", 4, target=WORD, name="PCardinal"),
+    "plongword": Type("pointer", 4, target=builtin("int", 4, False, "LongWord"), name="PLongWord"),
+    "pdword": Type("pointer", 4, target=builtin("int", 4, False, "DWORD"), name="PDWORD"),
+    "pansichar": Type("pointer", 4, target=CHAR, name="PAnsiChar"),
+    "int64": builtin("int", 4, True, "Int64"),
+    "uint64": builtin("int", 4, False, "UInt64"),
+    "tnotifyevent": Type("proc", 8, name="TNotifyEvent", of_object=True),
     # WinTypes/Win32 handles and VCL scalars the tree uses without declaring
     "dword": builtin("int", 4, False, "DWORD"), "longword": builtin("int", 4, False, "LongWord"),
     "tcolorref": builtin("int", 4, False, "TColorRef"), "hresult": LONGINT,
     "thandle": WORD, "hwnd": WORD, "hdc": WORD, "hbitmap": WORD, "hpalette": WORD, "hbrush": WORD,
     "hpen": WORD, "hfont": WORD, "hrgn": WORD, "hmenu": WORD, "hicon": WORD, "hcursor": WORD,
-    "hinstance": WORD, "hglobal": WORD, "hmetafile": WORD, "bool": WORD, "uint": WORD,
+    "hinstance": WORD, "hglobal": WORD, "hmetafile": WORD, "hmodule": WORD, "hrsrc": WORD,
+    "haccel": WORD, "hdrop": WORD, "hmonitor": WORD, "bool": WORD, "uint": WORD,
+    "colorref": builtin("int", 4, False, "COLORREF"), "wparam": WORD, "lparam": LONGINT,
+    "lresult": LONGINT, "size_t": LONGINT, "nativeint": LONGINT, "nativeuint": LONGINT,
+    "widechar": WORD, "pwidechar": Type("pointer", 4, target=WORD, name="PWideChar"),
+    "widestring": STRING, "unicodestring": STRING, "rawbytestring": STRING,
+    "tbytes": Type("array", 4, target=BYTE, name="TBytes", lo=0, hi=-1),
+    "pbytearray": Type("pointer", 4, target=Type("array", 32768, target=BYTE, lo=0, hi=32767), name="PByteArray"),
+    "tbytearray": Type("array", 32768, target=BYTE, lo=0, hi=32767, name="TByteArray"),
+    "pwordarray": Type("pointer", 4, target=Type("array", 32768, target=WORD, lo=0, hi=16383), name="PWordArray"),
+    "pintegerarray": Type("pointer", 4, target=Type("array", 32768, target=INTEGER, lo=0, hi=16383), name="PIntegerArray"),
     "tcolor": builtin("int", 4, True, "TColor"), "tmodalresult": WORD,
     "tshiftstate": Type("set", 1, name="TShiftState"), "tcloseaction": Type("enum", 1, name="TCloseAction"),
     "tmousebutton": Type("enum", 1, name="TMouseButton"),
     "tpoint": Type("record", 4, name="TPoint", fields={"x": (0, INTEGER), "y": (2, INTEGER)}),
     "trect": Type("record", 8, name="TRect", fields={"left": (0, INTEGER), "top": (2, INTEGER),
                                                   "right": (4, INTEGER), "bottom": (6, INTEGER)}),
+    "prect": Type("pointer", 4, name="PRect"),
     "tmethod": Type("record", 8, name="TMethod", fields={"code": (0, POINTER), "data": (4, POINTER)}),
     "tsearchrec": Type("record", 44, name="TSearchRec", fields={
         "fill": (0, Type("array", 21, target=BYTE, lo=0, hi=20)),
@@ -82,16 +105,32 @@ BUILTINS = {
         "size": (26, LONGINT),
         "name": (30, Type("string", 13, hi=12)),
     }),
-    # Standard VCL class types (used in typecasts and class-method calls when VCL units aren't parsed)
+    # Standard VCL/Win32 class and external struct types (used when RTL/VCL units aren't parsed)
     **{n.lower(): Type("external", 4, name=n) for n in (
         "TObject", "TPersistent", "TComponent", "TControl", "TWinControl", "TForm",
         "TImage", "TTimer", "TMediaPlayer", "TBitmap", "TCanvas", "TPicture",
         "TPanel", "TEdit", "TButton", "TLabel", "TSpeedButton", "TList",
         "TStrings", "TStringList", "TStream", "TFileStream", "TMemoryStream",
+        "TCustomMemoryStream", "THandleStream", "TResourceStream",
         "TThread", "TApplication", "TScreen", "Exception",
+        "TCustomControl", "TGraphicControl", "TCustomForm", "TCustomPanel",
+        "TGraphic", "TFont", "TBrush", "TPen", "TIcon",
+        "TIniFile", "TCustomIniFile", "TMemIniFile", "TInterfacedObject",
+        "TCustomEdit", "TScrollBox", "TPaintBox", "TClass",
+        "TCommonDialog", "TOpenDialog", "TSaveDialog", "TCheckBox", "TListBox", "TJPEGImage",
+        "EInvalidOperation", "EOutOfResources", "EOutOfMemory", "EInOutError", "EStreamError",
+        "EFOpenError", "EFCreateError", "EAbort", "EOSError", "EInvalidGraphic", "EInvalidGraphicOperation",
+        "TBitmapInfoHeader", "PBitmapInfoHeader", "TBitmapInfo", "PBitmapInfo", "TBitmapCoreHeader", "TBitmapFileHeader",
+        "TImageDosHeader", "PImageDosHeader", "PImageNtHeaders", "TImageSectionHeader", "PImageSectionHeader", "TMetaFilePict", "PMetaFilePict",
+        "TLogPalette", "PLogPalette", "TPaletteEntry", "TLogFont", "TLogBrush", "TLogPen",
+        "TFiler", "TProcessInformation", "TStartupInfo", "TSecurityAttributes",
+        "TMessage", "TWMMouse", "TWMMouseWheel", "TWMKey", "TWMNCHitTest", "TWMSize",
+        "TCreateParams", "TSmallPoint", "TMonitorInfo", "TWSAData", "TSockAddrIn",
+        "TSockAddr", "TInAddr", "TFDSet", "TTimeVal", "TABC", "TBrowseInfo", "PItemIDList",
     )},
 }
 BUILTINS["ppoint"] = Type("pointer", 4, target=BUILTINS["tpoint"], name="PPoint")
+BUILTINS["prect"].target = BUILTINS["trect"]
 BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "mbleft": (0, BUILTINS["tmousebutton"]),
     "mbright": (1, BUILTINS["tmousebutton"]),
@@ -123,6 +162,176 @@ BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "maxint": (32767, INTEGER), "maxlongint": (2147483647, LONGINT),
     "faanyfile": (0x3F, WORD), "fadirectory": (0x10, WORD), "fahidden": (0x02, WORD),
     "fareadonly": (0x01, WORD), "fasysfile": (0x04, WORD), "faarchive": (0x20, WORD),
+    # Win16/Win32 WinTypes & SysUtils file/color/font constants
+    "lf_facesize": (32, INTEGER), "max_path": (260, INTEGER),
+    "color_scrollbar": (0, INTEGER), "color_background": (1, INTEGER), "color_activecaption": (2, INTEGER),
+    "color_inactivecaption": (3, INTEGER), "color_menu": (4, INTEGER), "color_window": (5, INTEGER),
+    "color_windowframe": (6, INTEGER), "color_menutext": (7, INTEGER), "color_windowtext": (8, INTEGER),
+    "color_captiontext": (9, INTEGER), "color_activeborder": (10, INTEGER), "color_inactiveborder": (11, INTEGER),
+    "color_appworkspace": (12, INTEGER), "color_highlight": (13, INTEGER), "color_highlighttext": (14, INTEGER),
+    "color_btnface": (15, INTEGER), "color_btnshadow": (16, INTEGER), "color_graytext": (17, INTEGER),
+    "color_btntext": (18, INTEGER), "color_inactivecaptiontext": (19, INTEGER), "color_btnhighlight": (20, INTEGER),
+    "color_endcolors": (20, INTEGER),
+    "fmopenread": (0x0000, WORD), "fmopenwrite": (0x0001, WORD), "fmopenreadwrite": (0x0002, WORD),
+    "fmsharecompat": (0x0000, WORD), "fmshareexclusive": (0x0010, WORD), "fmsharedenywrite": (0x0020, WORD),
+    "fmsharedenyread": (0x0030, WORD), "fmsharedenynone": (0x0040, WORD), "fmcreate": (0xFFFF, WORD),
+    "sofrombeginning": (0, WORD), "sofromcurrent": (1, WORD), "sofromend": (2, WORD),
+    "hwnd_top": (0, WORD), "hwnd_bottom": (1, WORD), "hwnd_topmost": (-1, INTEGER), "hwnd_notopmost": (-2, INTEGER),
+    "swp_nosize": (1, WORD), "swp_nomove": (2, WORD), "swp_nozorder": (4, WORD),
+    "swp_noredraw": (8, WORD), "swp_noactivate": (0x10, WORD), "swp_framechanged": (0x20, WORD),
+    "swp_showwindow": (0x40, WORD), "swp_hidewindow": (0x80, WORD),
+    "infinite": (-1, LONGINT), "wait_object_0": (0, LONGINT), "wait_timeout": (258, LONGINT),
+    "dib_rgb_colors": (0, WORD), "bi_rgb": (0, LONGINT),
+    "wm_user": (0x0400, WORD), "wm_app": (0x8000, WORD), "wm_close": (0x0010, WORD), "wm_destroy": (0x0002, WORD),
+    "wm_erasebkgnd": (0x0014, WORD), "wm_keydown": (0x0100, WORD), "wm_keyup": (0x0101, WORD),
+    "wm_syscommand": (0x0112, WORD), "wm_copydata": (0x004A, WORD), "wm_dpichanged": (0x02E0, WORD),
+    "sm_cxscreen": (0, INTEGER), "sm_cyscreen": (1, INTEGER), "sm_cxframe": (32, INTEGER), "sm_cyframe": (33, INTEGER),
+    "sm_cycaption": (4, INTEGER), "sm_cxborder": (5, INTEGER), "sm_cyborder": (6, INTEGER),
+    "sw_hide": (0, INTEGER), "sw_shownormal": (1, INTEGER), "sw_show": (5, INTEGER), "sw_restore": (9, INTEGER),
+    "transparent": (1, INTEGER), "opaque": (2, INTEGER), "dt_left": (0, WORD), "dt_center": (1, WORD),
+    "dt_right": (2, WORD), "dt_vcenter": (4, WORD), "dt_wordbreak": (0x10, WORD), "dt_singleline": (0x20, WORD),
+    "dt_calcrect": (0x400, WORD), "dt_noprefix": (0x800, WORD), "dt_end_ellipsis": (0x8000, WORD),
+    "clblack": (0x000000, LONGINT), "clwhite": (0xFFFFFF, LONGINT), "clred": (0x0000FF, LONGINT),
+    "clgreen": (0x008000, LONGINT), "clblue": (0xFF0000, LONGINT), "clgray": (0x808080, LONGINT),
+    "clsilver": (0xC0C0C0, LONGINT), "clnone": (0x1FFFFFFF, LONGINT), "cldefault": (0x20000000, LONGINT),
+    "mb_yesno": (4, WORD), "mb_iconerror": (0x10, WORD), "mb_iconwarning": (0x30, WORD),
+    "mb_iconinformation": (0x40, WORD), "idyes": (6, INTEGER), "idno": (7, INTEGER), "idok": (1, INTEGER), "idcancel": (2, INTEGER),
+    "af_inet": (2, WORD), "sock_stream": (1, WORD), "sock_dgram": (2, WORD), "ipproto_tcp": (6, WORD),
+    "ipproto_udp": (17, WORD), "sol_socket": (0xFFFF, WORD), "so_reuseaddr": (4, WORD), "so_broadcast": (0x20, WORD),
+    "fionbio": (-2147195266, LONGINT), "inaddr_any": (0, LONGINT), "inaddr_none": (-1, LONGINT),
+    "socket_error": (-1, LONGINT), "wsaewouldblock": (10035, INTEGER),
+    "internet_open_type_preconfig": (0, LONGINT), "internet_flag_reload": (-2147483648, LONGINT),
+    "internet_flag_no_cache_write": (0x04000000, LONGINT), "internet_flag_secure": (0x00800000, LONGINT),
+    "http_query_status_code": (19, LONGINT), "http_query_flag_number": (0x20000000, LONGINT),
+    "http_query_content_length": (5, LONGINT),
+    # Additional VCL, Graphics, Win32, GDI, Shell, and WinSock constants
+    "pfdevice": (0, BYTE), "pf1bit": (1, BYTE), "pf4bit": (2, BYTE), "pf8bit": (3, BYTE),
+    "pf15bit": (4, BYTE), "pf16bit": (5, BYTE), "pf24bit": (6, BYTE), "pf32bit": (7, BYTE), "pfcustom": (8, BYTE),
+    "rt_rcdata": (10, WORD), "rt_bitmap": (2, WORD), "rt_icon": (3, WORD), "rt_string": (6, WORD),
+    "sm_cxicon": (11, INTEGER), "sm_cyicon": (12, INTEGER), "sm_cxsmicon": (49, INTEGER), "sm_cysmicon": (50, INTEGER),
+    "cf_text": (1, WORD), "cf_bitmap": (2, WORD), "cf_metafilepict": (3, WORD), "cf_dib": (8, WORD), "cf_palette": (9, WORD),
+    "csacceptscontrols": (0, BYTE), "cscapturemouse": (1, BYTE), "csdesigninteractive": (2, BYTE),
+    "csclickevents": (3, BYTE), "csframed": (4, BYTE), "cssetcaption": (5, BYTE), "csopaque": (6, BYTE),
+    "csdoubleclicks": (7, BYTE), "csfixedwidth": (8, BYTE), "csfixedheight": (9, BYTE),
+    "csnodesignvisible": (10, BYTE), "csreplicatable": (11, BYTE), "csnostdevents": (12, BYTE),
+    "csdisplaydragimage": (13, BYTE), "csdesigning": (0, BYTE), "csloading": (1, BYTE),
+    "csreading": (2, BYTE), "cswriting": (3, BYTE), "csdestroying": (4, BYTE),
+    "error_success": (0, LONGINT), "error_file_not_found": (2, LONGINT),
+    "error_insufficient_buffer": (122, LONGINT), "error_already_exists": (183, LONGINT),
+    "httransparent": (-1, INTEGER), "htclient": (1, INTEGER), "htcaption": (2, INTEGER),
+    "sobeginning": (0, WORD), "socurrent": (1, WORD), "soend": (2, WORD),
+    "image_dos_signature": (0x5A4D, WORD), "image_nt_signature": (0x00004550, LONGINT),
+    "bs_solid": (0, WORD), "bs_null": (1, WORD), "bs_hollow": (1, WORD), "bs_hatched": (2, WORD), "bs_pattern": (3, WORD),
+    "bssolid": (0, BYTE), "bsclear": (1, BYTE), "bsnone": (0, BYTE), "bssingle": (1, BYTE),
+    "bssizeable": (2, BYTE), "bsdialog": (3, BYTE), "bstoolwindow": (4, BYTE), "bssizetoolwin": (5, BYTE),
+    "fw_dontcare": (0, INTEGER), "fw_normal": (400, INTEGER), "fw_medium": (500, INTEGER),
+    "fw_semibold": (600, INTEGER), "fw_bold": (700, INTEGER),
+    "mm_text": (1, INTEGER), "mm_lometric": (2, INTEGER), "mm_himetric": (3, INTEGER),
+    "mm_loenglish": (4, INTEGER), "mm_hienglish": (5, INTEGER), "mm_twips": (6, INTEGER),
+    "mm_isotropic": (7, INTEGER), "mm_anisotropic": (8, INTEGER),
+    "cs_vredraw": (1, WORD), "cs_hredraw": (2, WORD), "cs_dblclks": (8, WORD), "cs_owndc": (0x20, WORD),
+    "crnone": (-1, INTEGER), "crarrow": (-2, INTEGER), "crcross": (-3, INTEGER),
+    "cribeam": (-4, INTEGER), "crhandpoint": (-21, INTEGER), "crappstart": (-19, INTEGER),
+    "wheel_delta": (120, INTEGER), "wa_inactive": (0, WORD), "wa_active": (1, WORD), "wa_clickactive": (2, WORD),
+    "ws_ex_appwindow": (0x00040000, LONGINT), "ws_ex_toolwindow": (0x00000080, LONGINT),
+    "ws_ex_topmost": (0x00000008, LONGINT), "ws_ex_acceptfiles": (0x00000010, LONGINT),
+    "mb_okcancel": (1, WORD), "mb_abortretryignore": (2, WORD), "mb_yesnocancel": (3, WORD), "mb_retrycancel": (5, WORD),
+    "bif_returnonlyfsdirs": (1, WORD), "bif_newdialogstyle": (0x40, WORD),
+    "tpidle": (0, BYTE), "tplowest": (1, BYTE), "tplower": (2, BYTE), "tpnormal": (3, BYTE),
+    "tphigher": (4, BYTE), "tphighest": (5, BYTE), "tptimecritical": (6, BYTE),
+    "startf_useshowwindow": (1, LONGINT), "startf_usestdhandles": (0x0100, LONGINT),
+    "s_ok": (0, LONGINT), "s_false": (1, LONGINT),
+    "alnone": (0, BYTE), "altop": (1, BYTE), "albottom": (2, BYTE), "alleft": (3, BYTE), "alright": (4, BYTE), "alclient": (5, BYTE),
+    "podesigned": (0, BYTE), "podefault": (1, BYTE), "poscreencenter": (4, BYTE), "podesktopcenter": (5, BYTE),
+    "pomainformcenter": (6, BYTE), "poownerformcenter": (7, BYTE),
+    "wm_paint": (0x000F, WORD), "wm_size": (0x0005, WORD), "wm_move": (0x0003, WORD),
+    "wm_activate": (0x0006, WORD), "wm_setfocus": (0x0007, WORD), "wm_killfocus": (0x0008, WORD),
+    "wm_nchittest": (0x0084, WORD), "wm_char": (0x0102, WORD), "wm_sysdeadchar": (0x0107, WORD),
+    "wm_timer": (0x0113, WORD), "wm_mousemove": (0x0200, WORD), "wm_lbuttondown": (0x0201, WORD),
+    "wm_lbuttonup": (0x0202, WORD), "wm_rbuttondown": (0x0204, WORD), "wm_rbuttonup": (0x0205, WORD),
+    "wm_mousewheel": (0x020A, WORD), "wm_dropfiles": (0x0233, WORD),
+    "mk_lbutton": (1, WORD), "mk_rbutton": (2, WORD), "mk_shift": (4, WORD), "mk_control": (8, WORD), "mk_mbutton": (16, WORD),
+    "gmem_fixed": (0, WORD), "gmem_moveable": (2, WORD), "gmem_zeroinit": (0x40, WORD),
+    "default_charset": (1, BYTE), "ansi_charset": (0, BYTE), "out_default_precis": (0, BYTE),
+    "clip_default_precis": (0, BYTE), "default_quality": (0, BYTE), "antialiased_quality": (4, BYTE),
+    "default_pitch": (0, BYTE), "vrefresh": (116, INTEGER),
+    "movefile_replace_existing": (1, LONGINT), "movefile_copy_allowed": (2, LONGINT),
+    "gwl_style": (-16, INTEGER), "gwl_exstyle": (-20, INTEGER), "gwl_wndproc": (-4, INTEGER), "gwl_userdata": (-21, INTEGER),
+    "still_active": (259, LONGINT), "wait_failed": (-1, LONGINT),
+    "generic_read": (-2147483648, LONGINT), "generic_write": (0x40000000, LONGINT),
+    "file_share_read": (1, LONGINT), "file_share_write": (2, LONGINT), "file_share_delete": (4, LONGINT),
+    "create_new": (1, LONGINT), "create_always": (2, LONGINT), "open_existing": (3, LONGINT),
+    "open_always": (4, LONGINT), "truncate_existing": (5, LONGINT),
+    "file_attribute_normal": (0x80, LONGINT), "file_attribute_directory": (0x10, LONGINT),
+    "invalid_handle_value": (-1, LONGINT), "invalid_file_attributes": (-1, LONGINT),
+    "monitor_defaulttonull": (0, LONGINT), "monitor_defaulttoprimary": (1, LONGINT), "monitor_defaulttonearest": (2, LONGINT),
+    "spi_getworkarea": (48, WORD), "mem_commit": (0x1000, LONGINT), "mem_reserve": (0x2000, LONGINT),
+    "mem_release": (0x8000, LONGINT), "page_readwrite": (4, LONGINT),
+    "r2_copypen": (13, INTEGER), "r2_xorpen": (7, INTEGER), "r2_not": (6, INTEGER),
+    "ps_solid": (0, INTEGER), "ps_dash": (1, INTEGER), "ps_dot": (2, INTEGER), "ps_null": (5, INTEGER),
+    "rfreplaceall": (0, BYTE), "rfignorecase": (1, BYTE),
+    "schangeiconsize": (61440, WORD), "sinvalidbitmap": (61441, WORD), "sinvalidicon": (61442, WORD),
+    "sinvalidmetafile": (61443, WORD), "sicontoclipboard": (61444, WORD), "sinvalidimagesize": (61445, WORD),
+    "stoomanyimages": (61446, WORD), "sdimsdonotmatch": (61447, WORD),
+    "sunknownclipboardformat": (61448, WORD), "snocanvashandle": (61449, WORD),
+    "soutofresources": (61450, WORD), "sunknownextension": (61451, WORD),
+    "svmetafiles": (61452, WORD), "svicons": (61453, WORD), "svbitmaps": (61454, WORD),
+    "file_attribute_readonly": (0x01, LONGINT), "file_attribute_temporary": (0x100, LONGINT),
+    "halftone": (4, INTEGER), "so_error": (0x1007, WORD), "so_rcvtimeo": (0x1006, WORD),
+    "tcp_nodelay": (1, WORD), "offilemustexist": (0x1000, WORD), "ofoverwriteprompt": (2, WORD),
+    "planes": (14, INTEGER), "bitspixel": (12, INTEGER), "logpixelsx": (88, INTEGER), "logpixelsy": (90, INTEGER),
+    "wm_mousefirst": (0x0200, WORD), "wm_contextmenu": (0x007B, WORD),
+    "eto_opaque": (2, WORD), "eto_clipped": (4, WORD), "tme_leave": (2, LONGINT),
+    "wsaeaddrinuse": (10048, INTEGER), "wsaeconnreset": (10054, INTEGER),
+    "sw_minimize": (6, INTEGER), "create_default_error_mode": (0x04000000, LONGINT),
+    "dupignore": (0, BYTE), "dupaccept": (1, BYTE), "duperror": (2, BYTE),
+    "bisystemmenu": (0, BYTE), "biminimize": (1, BYTE), "bimaximize": (2, BYTE), "bihelp": (3, BYTE),
+    "out_tt_only_precis": (7, BYTE), "fsbold": (0, BYTE), "fsitalic": (1, BYTE),
+    "fsunderline": (2, BYTE), "fsstrikeout": (3, BYTE), "bvnone": (0, BYTE), "bvlowered": (1, BYTE),
+    "bvraised": (2, BYTE), "bmdib": (0, BYTE), "bmddb": (1, BYTE),
+    "gwl_hwndparent": (-8, INTEGER), "page_execute_readwrite": (0x40, LONGINT),
+    "ws_overlapped": (0, LONGINT), "ws_popup": (-2147483648, LONGINT), "ws_child": (0x40000000, LONGINT),
+    "ws_visible": (0x10000000, LONGINT), "ws_disabled": (0x08000000, LONGINT),
+    "ws_clipsiblings": (0x04000000, LONGINT), "ws_clipchildren": (0x02000000, LONGINT),
+    "ws_caption": (0x00C00000, LONGINT), "ws_border": (0x00800000, LONGINT), "ws_dlgframe": (0x00400000, LONGINT),
+    "ws_sysmenu": (0x00080000, LONGINT), "ws_thickframe": (0x00040000, LONGINT),
+    "ws_minimizebox": (0x00020000, LONGINT), "ws_maximizebox": (0x00010000, LONGINT),
+    "ws_overlappedwindow": (0x00CF0000, LONGINT),
+    "handle_flag_inherit": (1, LONGINT), "drive_removable": (2, WORD), "drive_fixed": (3, WORD),
+    "drive_remote": (4, WORD), "drive_cdrom": (5, WORD), "whiteness": (0x00FF0062, LONGINT),
+    "lang_german": (0x07, WORD), "lang_english": (0x09, WORD),
+    "image_directory_entry_import": (1, WORD), "image_directory_entry_resource": (2, WORD),
+    "ofhideradonly": (4, WORD), "ofhidereadonly": (4, WORD), "ofpathmustexist": (0x0800, WORD),
+    "wm_mouselast": (0x0209, WORD), "internet_option_connect_timeout": (2, LONGINT),
+    "internet_option_send_timeout": (5, LONGINT), "internet_option_receive_timeout": (6, LONGINT),
+    "ta_left": (0, WORD), "ta_right": (2, WORD), "ta_center": (6, WORD),
+    "ta_top": (0, WORD), "ta_bottom": (8, WORD), "ta_baseline": (24, WORD),
+    "jsfullsize": (0, BYTE), "jshalf": (1, BYTE), "jsquarter": (2, BYTE), "jseighth": (3, BYTE),
+    "wsaeacces": (10013, INTEGER), "wsaemsgsize": (10040, INTEGER), "wsaeconnrefused": (10061, INTEGER),
+    "cp_acp": (0, WORD), "cp_utf8": (65001, WORD),
+    "create_no_window": (0x08000000, LONGINT), "create_suspended": (0x00000004, LONGINT),
+    "ff_dontcare": (0, BYTE), "ff_swiss": (0x20, BYTE), "clbtnface": (-2147483633, LONGINT),
+    "std_input_handle": (-10, LONGINT), "std_output_handle": (-11, LONGINT), "std_error_handle": (-12, LONGINT),
+    "cbm_init": (4, LONGINT), "error_access_denied": (5, LONGINT), "error_bad_exe_format": (193, LONGINT),
+    "ofnochangedir": (8, WORD), "white_brush": (0, INTEGER), "black_brush": (4, INTEGER),
+    "null_brush": (5, INTEGER), "hollow_brush": (5, INTEGER), "white_pen": (6, INTEGER),
+    "black_pen": (7, INTEGER), "null_pen": (8, INTEGER),
+    "wsaetimedout": (10060, INTEGER), "sem_failcriticalerrors": (1, WORD), "sem_noopenfileerrorbox": (0x8000, WORD),
+    "pm_noremove": (0, WORD), "pm_remove": (1, WORD),
+    "taleftjustify": (0, BYTE), "tarightjustify": (1, BYTE), "tacenter": (2, BYTE),
+    "fd_read": (1, LONGINT), "fd_write": (2, LONGINT), "fd_accept": (8, LONGINT),
+    "fd_connect": (16, LONGINT), "fd_close": (32, LONGINT),
+    "movefile_write_through": (8, LONGINT), "ta_noupdatecp": (0, WORD), "ta_updatecp": (1, WORD),
+    "wm_keyfirst": (0x0100, WORD), "wm_keylast": (0x0108, WORD),
+    "error_sharing_violation": (32, LONGINT), "system_font": (13, INTEGER),
+    "sd_receive": (0, INTEGER), "sd_send": (1, INTEGER), "sd_both": (2, INTEGER),
+    "wsaenetunreach": (10051, INTEGER), "wsaehostunreach": (10065, INTEGER),
+    "lbstandard": (0, BYTE), "lbownerdrawfixed": (1, BYTE), "lbownerdrawvariable": (2, BYTE),
+    "tltop": (0, BYTE), "tlcenter": (1, BYTE), "tlbottom": (2, BYTE),
+    "mb_iconquestion": (0x20, WORD),
+    "idi_application": (32512, WORD), "idi_hand": (32513, WORD), "idi_question": (32514, WORD),
+    "idi_exclamation": (32515, WORD), "idi_asterisk": (32516, WORD),
+    "true": (1, BOOLEAN), "false": (0, BOOLEAN),
 }
 EXTERNAL_CLASS_SIZE = 4  # a class variable is a far pointer
 # Delphi 1 VCL instance sizes (verified via DCC oracle); oracle/external_sizes override when present
@@ -168,16 +377,27 @@ class Program:
         oracle=None,
         entry_dpr: str | Path | None = None,
         external_sizes: dict[str, int] | None = None,
+        search_paths: Sequence[Path] = (),
+        exclude: Collection[str] = (),
+        include_program: bool = False,
     ) -> None:
-        """Load units from `directory` (`oracle`/`external_sizes` resolve external parent sizes; `entry_dpr` defaults to unique `*.DPR`, `HOLIDAY.DPR`, or all `*.PAS`)."""
+        """Load units from `directory` and optional `search_paths` (`exclude` skips unit stems; `include_program` adds the `.DPR` unit)."""
         self.oracle = oracle
         self.external_sizes = {k.lower(): v for k, v in (external_sizes or {}).items()}
         self.units: dict[str, Unit] = {}
+        self.program_unit: Unit | None = None
         self.pending: list = []  # (pointer type, unit, target node, scope): resolved after a section
         self.classes: list = []  # (class type, unit, scope): laid out after all units are declared
         self.laid: set[int] = set()  # ids of the classes laid out; self.classes keeps them alive
         self.laid_classes = 0  # leading entries of self.classes laid out
-        files = {path.stem.lower(): path for path in directory.glob("*.PAS")}
+        excluded = {name.lower() for name in exclude}
+        files: dict[str, Path] = {}
+        for folder in (directory, *search_paths):
+            for pat in ("*.PAS", "*.pas"):
+                for path in sorted(folder.glob(pat)):
+                    stem = path.stem.lower()
+                    if stem not in excluded and stem not in files:
+                        files[stem] = path
         dpr: Path | None = None
         if entry_dpr is not None:
             candidate = Path(entry_dpr)
@@ -191,14 +411,18 @@ class Program:
             elif (directory / "HOLIDAY.DPR").is_file():
                 dpr = directory / "HOLIDAY.DPR"
         if dpr is not None:
-            todo = [u.lower() for u in parse(dpr.read_bytes().decode("latin-1"), defines, directory).uses]
+            prog_u = parse(dpr.read_bytes().decode("latin-1"), defines, dpr.parent)
+            self.program_unit = prog_u
+            todo = [u.lower() for u in prog_u.uses]
+            if include_program:
+                self.units[prog_u.name.lower()] = prog_u
         else:  # a test directory: every unit
             todo = list(files)
         while todo:
             name = todo.pop()
             if name in self.units or name not in files:
                 continue
-            unit = parse(files[name].read_bytes().decode("latin-1"), defines, directory)
+            unit = parse(files[name].read_bytes().decode("latin-1"), defines, files[name].parent)
             self.units[name] = unit
             todo += [u.lower() for u in unit.uses]
         self.units = dict(sorted(self.units.items()))
@@ -250,10 +474,18 @@ class Program:
                 key = header.name.lower()
                 if key in scope and isinstance(d, Routine):
                     prev = scope[key].value
-                    if isinstance(prev, Header) and len(prev.params) == len(d.header.params):
-                        for old_p, new_p in zip(prev.params, d.header.params):
-                            if new_p.default is None and old_p.default is not None:
-                                new_p.default = old_p.default
+                    if isinstance(prev, Header):
+                        if not d.header.params and prev.params:
+                            d.header.params = prev.params
+                        if d.header.result is None and prev.result is not None:
+                            d.header.result = prev.result
+                        old_defs = [p.default for p in prev.params for _ in p.names]
+                        new_flat = [(p, n) for p in d.header.params for n in p.names]
+                        if len(old_defs) == len(new_flat) and any(x is not None for x in old_defs):
+                            d.header.params = [
+                                Param([n], p.type, p.mode, p.default if p.default is not None else dflt)
+                                for (p, n), dflt in zip(new_flat, old_defs)
+                            ]
                     scope[key].value = d  # the body of an interface or forward header
                     continue
                 entries.append(Symbol("routine", header.name, unit, value=d))
@@ -304,6 +536,8 @@ class Program:
             return t
         if kind == "array":
             elem = self.type_of(unit, node[2], scope)
+            if not node[1]:  # Delphi dynamic array (`array of T`)
+                return Type("array", 4, target=elem, name=name, lo=0, hi=-1)
             t = elem
             for dim in reversed(node[1]):
                 lo, hi = self.bounds(unit, dim, scope)
@@ -341,7 +575,7 @@ class Program:
         if kind == "file":
             return Type("file", 128, name=name)
         if kind == "open":
-            return Type("array", 0, target=self.type_of(unit, node[1], scope), name=name)
+            return Type("array", 0, target=self.type_of(unit, node[1], scope), name=name, lo=0, hi=-1)
         raise ValueError(f"type node {kind}")
 
     def resolve_pending(self) -> None:
@@ -443,8 +677,23 @@ class Program:
 
     def named(self, unit: str, dotted: str, scope: dict) -> Type:
         key = dotted.lower().rpartition(".")[2]
-        if "." in dotted and dotted.lower().partition(".")[0] in self.public:
-            s = self.public[dotted.lower().partition(".")[0]].get(key)
+        if "." in dotted:
+            prefix = dotted.lower().partition(".")[0]
+            if prefix in self.public:
+                s = self.public[prefix].get(key)
+            elif prefix == unit:
+                s = scope.get(key)
+            else:
+                if prefix in ("wintypes", "windows") and key == "tbitmap":
+                    ext_key = f"{prefix}.{key}"
+                    if ext_key not in self.externals:
+                        self.externals[ext_key] = Type("external", EXTERNAL_CLASS_SIZE, name="WinTypes_TBitmap")
+                    return self.externals[ext_key]
+                if key in BUILTINS:
+                    return BUILTINS[key]
+                if key not in self.externals:
+                    self.externals[key] = Type("external", EXTERNAL_CLASS_SIZE, name=dotted.rpartition(".")[2])
+                return self.externals[key]
         else:
             s = scope.get(key) or self.find_public(unit, key)
         if s is not None and s.kind == "type" and s.type is not None:
@@ -498,6 +747,13 @@ class Program:
             return ~v if isinstance(v, int) else None
         if kind == "bin":
             a, b = self.fold(unit, node[2], scope), self.fold(unit, node[3], scope)
+            if node[1] == "+":
+                if isinstance(a, str) and isinstance(b, int) and node[3][0] == "str" and len(node[3][1]) == 1:
+                    b = node[3][1]
+                if isinstance(b, str) and isinstance(a, int) and node[2][0] == "str" and len(node[2][1]) == 1:
+                    a = node[2][1]
+                if isinstance(a, str) and isinstance(b, str):
+                    return a + b
             if isinstance(a, (int, float)) and isinstance(b, (int, float)) and (isinstance(a, float) or isinstance(b, float) or node[1] == "/"):
                 if node[1] == "/":
                     return (a / b) if b else None
@@ -506,12 +762,39 @@ class Program:
             if not isinstance(a, int) or not isinstance(b, int):
                 return None
             ops = {"+": a + b, "-": a - b, "*": a * b, "div": int(a / b) if b else None, "mod": a % b if b else None,
-                   "and": a & b, "or": a | b, "xor": a ^ b, "shl": a << b, "shr": a >> b}
+                   "and": a & b, "or": a | b, "xor": a ^ b, "shl": a << b, "shr": a >> b,
+                   "=": int(a == b), "<>": int(a != b), "<": int(a < b), ">": int(a > b),
+                   "<=": int(a <= b), ">=": int(a >= b)}
             return ops.get(node[1])
         if kind == "call" and node[1][0] == "name":
             fn = node[1][1].lower()
-            if fn in ("ord", "chr", "byte", "word", "integer", "longint") and len(node[2]) == 1:
-                return self.fold(unit, node[2][0], scope)
+            if len(node[2]) == 1:
+                if fn in ("lo", "hi", "abs", "succ", "pred", "swap"):
+                    v = self.fold(unit, node[2][0], scope)
+                    if isinstance(v, int):
+                        if fn == "lo":
+                            return v & 0xFF
+                        if fn == "hi":
+                            return (v >> 8) & 0xFF
+                        if fn == "abs":
+                            return abs(v)
+                        if fn == "succ":
+                            return v + 1
+                        if fn == "pred":
+                            return v - 1
+                        return ((v >> 8) & 0xFF) | ((v & 0xFF) << 8)
+                scalar_casts = (
+                    "ord", "chr", "byte", "word", "integer", "longint", "shortint", "smallint",
+                    "cardinal", "longword", "dword", "int64", "uint64", "char", "ansichar",
+                    "boolean", "tcolor", "handle", "thandle", "hwnd", "hdc", "wparam", "lparam",
+                    "lresult", "colorref",
+                )
+                if fn in scalar_casts:
+                    return self.fold(unit, node[2][0], scope)
+                sym = scope.get(fn) or self.find_public(unit, fn)
+                if sym is not None and sym.kind == "type" and sym.type is not None \
+                        and sym.type.kind in ("int", "bool", "char", "enum"):
+                    return self.fold(unit, node[2][0], scope)
             if fn == "sizeof" and len(node[2]) == 1:
                 arg = node[2][0]
                 if arg[0] == "name":
@@ -569,9 +852,15 @@ def routine_scope(program: Program, unit: str, routine: Routine) -> dict[str, Sy
     scope = dict(program.scopes[unit])
     header = routine.header
     if "." in header.name:
-        cls_name = header.name.rpartition(".")[0]
+        cls_name, _, mname = header.name.rpartition(".")
         cls = program.named(unit, cls_name, scope)
         scope["self"] = Symbol("param", "Self", unit, type=cls)
+        if cls.kind == "class" and mname.lower() in cls.methods:
+            decl_hdr, _ = cls.methods[mname.lower()]
+            if not header.params and decl_hdr.params:
+                header.params = decl_hdr.params
+            if header.result is None and decl_hdr.result is not None:
+                header.result = decl_hdr.result
     for p in header.params:
         t = program.type_of(unit, p.type, scope) if p.type is not None else UNTYPED
         for n in p.names:

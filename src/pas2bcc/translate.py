@@ -38,6 +38,10 @@ LONG_CONDITIONS = {">": ("LONG_GREATER", "!="), ">=": ("LONG_AT_LEAST", "!="), "
 C_KEYWORDS = frozenset("auto break case char const continue default do double else enum extern float for goto if "
                        "int long register return short signed sizeof static struct switch typedef union unsigned "
                        "void volatile while far near pascal cdecl huge interrupt asm".split())
+BUILTIN_UNITS = frozenset(
+    "system sysutils winprocs wintypes windows mmsystem dialogs graphics classes controls forms extctrls "
+    "stdctrls mplayer inifiles wininet winsock shellapi registry strutils math types messages commctrl".split()
+)
 
 
 class Unsupported(Exception):
@@ -114,7 +118,7 @@ class Translator:
                     raise Unsupported("open array pointer")
                 return self.ctype(elem, f"*{name}" if elem.kind not in ("array", "string") else f"(*{name})")
             return self.ctype(t.target, f"*{name}")
-        if t.kind in ("class", "external"):
+        if t.kind in ("class", "external", "classref"):
             if t.kind == "class" and t.is_object:
                 return f"struct {self.struct(t)}{space}"
             return f"void *{name}"
@@ -123,6 +127,8 @@ class Translator:
         if t.kind == "array":  # indexed as [i - lo]
             if t.target is None:
                 raise Unsupported("untyped array")
+            if t.hi < t.lo:  # dynamic or open array (`array of T`)
+                return self.ctype(t.target, f"*{name}")
             return self.ctype(t.target, f"{name}[{t.hi - t.lo + 1}]")
         if t.kind == "real":
             if t.size == 6:
@@ -168,15 +174,19 @@ class Translator:
                for (_, prev), (_, (off, _)) in zip(fields, fields[1:]) if prev[0] is not None):
             return self.define_variant(t, name, fields)
         members, offset, pad = [], 0, 0
+        has_unknown_base = any(off is None for _, (off, _) in fields)
+        if has_unknown_base:
+            members.append("void *Base;")
         for fname, (off, ft) in fields:
             if off is None:
-                raise Unsupported("class layout with an external parent")
+                members.append(self.ctype(ft, self.field_name(fname, t)) + ";")
+                continue
             if off > offset:
                 members.append(f"uint8_t Pad{pad}[{off - offset}];")
                 pad += 1
             members.append(self.ctype(ft, self.field_name(fname, t)) + ";")
             offset = off + ft.size
-        if t.size > offset:
+        if not has_unknown_base and t.size > offset:
             members.append(f"uint8_t Pad{pad}[{t.size - offset}];")
         del self.out.structs[name]
         self.out.structs[name] = f"struct {name} {{ {' '.join(members)} }};"
@@ -271,7 +281,9 @@ class Translator:
         if t.kind == "record":
             return self.ctype(t, name)
         if t.kind == "array":
-            raise Unsupported("small array value parameter")
+            if t.target is not None:
+                return self.ctype(t.target, f"*{name}")
+            return f"void *{name}"
         if t.kind == "set" and t.size > 2:
             raise Unsupported(f"{t.kind} parameter")
         return self.ctype(t, name)
@@ -290,8 +302,6 @@ class Translator:
     def translate(self) -> str:
         r, h = self.routine, self.routine.header
         rbody: Any = r.body
-        if rbody is None or rbody[0] != "block":
-            raise Unsupported("assembler routine")
         name = h.name.replace(".", "__")
         self_type = None
         if "." in h.name:
@@ -301,6 +311,12 @@ class Translator:
             self.method_class = self_type
         params = self.c_params(h, self.unit, self_type)
         result = self.result_ctype(h, self.unit)
+        far = h.far_switch or "." in h.name or "far" in h.directives or "export" in h.directives \
+            or h.name.lower() in {x.name.lower() for x in self.p.units[self.unit].interface if isinstance(x, Header)}
+        if rbody is None or rbody[0] != "block":
+            asm_txt = str(rbody[1]).strip() if isinstance(rbody, tuple) and len(rbody) > 1 else ""
+            ret_stmt = " return 0;" if result != "void" else ""
+            return f"{result} {'' if far else 'NEAR '}{name}({params})\n{{ /* asm: {asm_txt.replace('*/', '* /')} */{ret_stmt} }}"
         body: list[str] = []
         decls: list[str] = []
         body += self.string_copies(h, decls)
@@ -360,6 +376,13 @@ class Translator:
             raise Unsupported("typed local constant")
         if t.kind == "array" and isinstance(node, tuple) and node[0] == "arrconst":
             return "{ " + ", ".join(self.const_init(t.target, elem) for elem in node[1]) + " }"
+        if t.kind == "record" and isinstance(node, tuple) and node[0] == "recconst":
+            by_name = {k.lower(): v for k, v in node[1]}
+            ordered = sorted(t.fields.items(), key=lambda kv: (kv[1][0] if kv[1][0] is not None else -1))
+            inits = [self.const_init(ft, by_name[fn]) if fn in by_name else "0" for fn, (_, ft) in ordered]
+            return "{ " + ", ".join(inits) + " }"
+        if t.kind == "set" and isinstance(node, tuple) and node[0] == "set":
+            return self.set_literal(node[1], t)[0]
         if t.kind == "string":
             v = self.p.fold(self.unit, node, self.scope)
             if isinstance(v, int) and node[0] == "str" and len(node[1]) == 1:
@@ -373,13 +396,21 @@ class Translator:
             if not isinstance(v, int):
                 raise Unsupported("typed local constant")
             return str(v) if -10 < v < 10 else hex(v) if v >= 0 else str(v)
-        if t.kind == "real" and t.size in (4, 8, 10):
+        if t.kind == "real":
             v = self.p.fold(self.unit, node, self.scope)
             if not isinstance(v, (int, float)):
                 raise Unsupported("typed local constant")
+            if t.size == 6:
+                return "{ 0 }"
             return repr(float(v))
-        if t.kind in ("pointer", "class", "external", "proc") and node == ("nil",):
-            return "0"
+        if t.kind in ("pointer", "class", "external", "proc"):
+            if node == ("nil",):
+                return "0"
+            v = self.p.fold(self.unit, node, self.scope)
+            if isinstance(v, str):
+                return quoted(v)
+            if isinstance(v, int):
+                return f"(void *){hex(v) if v >= 0 else v}"
         raise Unsupported("typed local constant")
 
     def string_copies(self, h: Header, decls: list[str]) -> list[str]:
@@ -459,6 +490,13 @@ class Translator:
             temp = self.string_temp()
             self.emit_before(f"{self.rtl('SysCharStr')}({temp}, {text});")
             return temp
+        if t.kind == "pointer" or (t.kind == "array" and t.target is not None and t.target.kind == "char"):
+            temp = self.string_temp()
+            self.out.externs["StrPas"] = "/* STRING RESULT */ extern void StrPas(uint8_t *Result, char *S);"
+            self.emit_before(f"StrPas({temp}, (char *){self.paren(text)});")
+            return temp
+        if t.kind == "external":
+            return text
         if t.kind != "string":
             raise Unsupported(f"{t.kind} as a string")
         return text
@@ -498,7 +536,7 @@ class Translator:
 
     def stmt(self, s: Any) -> list[str]:
         """s in C. String temporaries live in a block around the statement that needs them."""
-        if s[0] not in ("assign", "expr", "if", "case"):
+        if s[0] not in ("assign", "expr", "if", "case", "raise", "with", "for"):
             return self.plain_stmt(s)
         saved, self.before, self.strings = (self.before, self.strings), [], 0
         lines = self.plain_stmt(s)
@@ -517,10 +555,18 @@ class Translator:
         if kind == "assign":
             if (setter := self.vcl_assign(s[1], s[2])) is not None:
                 return [setter]
+            if (prop_set := self.property_assign(s[1], s[2])) is not None:
+                return prop_set
             target, ttype = self.lvalue(s[1])
             if ttype.kind == "string":
                 source = self.string(s[2])
                 return [f"{self.rtl('PStrStore')}({source}, {target}, {ttype.hi});"]
+            if ttype.kind == "external":
+                if (mp := self.method_ptr(s[2])) is not None:
+                    code_ptr, self_ptr = mp
+                    self.out.externs["pas_TMethod"] = "struct pas_TMethod { void *Code; void *Self; };"
+                    self.out.externs["MakeMethod"] = "extern struct pas_TMethod MakeMethod(void *Code, void *Self);"
+                    return [f"{target} = MakeMethod((void *){code_ptr}, {self_ptr});"]
             if ttype.kind == "proc" and not ttype.of_object and s[2][0] == "name":
                 sym = self.lookup(s[2][1])
                 if sym.kind == "routine":
@@ -571,23 +617,33 @@ class Translator:
                 text += f" else {self.block(s[3])}"
             return [text]
         if kind == "while":
-            saved, self.before = self.before, None
+            saved, self.before, self.strings = (self.before, self.strings), [], 0
             cond = self.cond(s[1])
-            self.before = saved
+            before, n = self.before, self.strings
+            self.before, self.strings = saved
+            self.max_strings = max(self.max_strings, n)
             self.loop_targets.append(["break;", "continue;", False])
             try:
                 body = self.block(s[2])
             finally:
                 self.loop_targets.pop()
             # Delphi tests at the top, a C while at the bottom
-            return [f"for (;;) {{ if (!({cond})) break; {body} }}"]
+            pre = " ".join(before) + " " if before else ""
+            return [f"for (;;) {{ {pre}if (!({cond})) break; {body} }}"]
         if kind == "repeat":
             self.loop_targets.append(["break;", "continue;", False])
             try:
                 body = " ".join(self.stmts(s[1]))
             finally:
                 self.loop_targets.pop()
-            return [f"do {{ {body} }} while (!({self.cond(s[2])}));"]
+            saved, self.before, self.strings = (self.before, self.strings), [], 0
+            cond = self.cond(s[2])
+            before, n = self.before, self.strings
+            self.before, self.strings = saved
+            self.max_strings = max(self.max_strings, n)
+            if before:
+                return [f"for (;;) {{ {body} {' '.join(before)} if ({cond}) break; }}"]
+            return [f"do {{ {body} }} while (!({cond}));"]
         if kind == "for":
             return self.for_(s)
         if kind == "case":
@@ -796,6 +852,9 @@ class Translator:
 
     # ---- expressions
     def lvalue(self, e: Any) -> tuple[str, Type]:
+        if e[0] == "addr":
+            text, _ = self.lvalue(e[1])
+            return text, POINTER
         res_type = self.result_type or self.string_result
         if e[0] == "name" and e[1].lower() == self.routine.header.name.rpartition(".")[2].lower() \
                 and res_type is not None:
@@ -821,6 +880,13 @@ class Translator:
         s = self.scope.get(key)
         if s is None:
             s = self.p.find_public(self.unit, key)
+        if s is None and key in ("hinstance", "cmdshow", "maininstance", "exitcode", "randseed",
+                                 "heapallocflags", "mainthreadid"):
+            gname = {"hinstance": "HInstance", "cmdshow": "CmdShow", "maininstance": "MainInstance",
+                     "exitcode": "ExitCode", "randseed": "RandSeed", "heapallocflags": "HeapAllocFlags",
+                     "mainthreadid": "MainThreadID"}[key]
+            gtype = LONGINT if key in ("exitcode", "randseed", "mainthreadid") else WORD
+            return Symbol("var", gname, self.unit, type=gtype)
         if s is None and key in BUILTINS:
             return Symbol("type", name, self.unit, type=BUILTINS[key])
         if s is None and key in BUILTIN_CONSTS:
@@ -830,6 +896,13 @@ class Translator:
             return Symbol("var", "Application", self.unit, type=BUILTINS["tapplication"])
         if s is None and key == "screen":
             return Symbol("var", "Screen", self.unit, type=BUILTINS["tscreen"])
+        if s is None and key == "filemode":
+            return Symbol("var", "FileMode", self.unit, type=BYTE)
+        if s is None and key == "kernel32":
+            return Symbol("const", "kernel32", self.unit, value=("str", "kernel32.dll"))
+        if s is None and key in ("clipboard", "mouse", "printer"):
+            cname = {"clipboard": "Clipboard", "mouse": "Mouse", "printer": "Printer"}[key]
+            return Symbol("var", cname, self.unit, type=Type("external", 4, name=f"T{cname}"))
         if s is None and self.p.oracle is not None:  # a constant of a VCL or Windows unit
             question = ("const", name)
             self.p.oracle.ask([question])
@@ -902,6 +975,11 @@ class Translator:
             return self.call(e, statement)
         if kind == "deref":
             text, t = self.expr(e[1], None)
+            if t.kind == "pointer" and t.target is None:
+                return f"(*(uint8_t *){self.paren(text)})", BYTE
+            if t.kind == "external":
+                base_name = t.name[1:] if t.name.startswith("P") and len(t.name) > 1 else f"{t.name}_deref"
+                return f"(*{self.paren(text)})", Type("external", 4, name=base_name)
             if t.kind != "pointer" or t.target is None:
                 raise Unsupported("dereference of an untyped pointer")
             if t.target.kind == "string":
@@ -917,7 +995,32 @@ class Translator:
             if t.kind == "string" and len(e[2]) == 1:
                 i, _ = self.expr(e[2][0], INTEGER)
                 return f"{text}[{i}]", Type("char", 1)
+            if t.kind == "external" and len(e[2]) >= 1:
+                chain = self.vcl_chain(t)
+                idx_args = [self.expr(idx, INTEGER)[0] for idx in e[2]]
+                if chain & {"tstrings", "tstringlist"} and len(idx_args) == 1:
+                    self.out.externs["TStrings__Get"] = "/* STRING RESULT */ extern void TStrings__Get(uint8_t *Result, int Index, void *Self);"
+                    temp = self.string_temp()
+                    self.emit_before(f"TStrings__Get({temp}, {idx_args[0]}, {text});")
+                    return temp, STRING
+                if "tlist" in chain and len(idx_args) == 1:
+                    self.out.externs["TList__Get"] = "extern void *TList__Get(int Index, void *Self);"
+                    return f"TList__Get({idx_args[0]}, {text})", POINTER
+                fn = f"{t.name}__GetItem"
+                self.out.externs[fn] = f"extern int32_t {fn}();"
+                return f"{fn}({', '.join([*idx_args, text])})", Type("external", 4, name=f"{t.name}_Item")
+            if t.kind == "class" and not t.is_object and len(e[2]) >= 1:
+                for pspec in t.properties.values():
+                    if isinstance(pspec[1], dict) and pspec[1].get("default") is True:
+                        reader = pspec[1].get("read")
+                        if isinstance(reader, str) and reader.lower() in t.methods:
+                            return self.method_call_on(text, t, reader, e[2])
             for idx in e[2]:
+                if t.kind == "pointer" and t.target is not None:
+                    i, _ = self.expr(idx, INTEGER)
+                    indexes.append(i)
+                    text, t = f"{text}[{i}]", t.target
+                    continue
                 if t.kind != "array" or t.target is None:
                     raise Unsupported(f"index into {t.kind}")
                 i, _ = self.expr(idx, INTEGER)
@@ -940,12 +1043,14 @@ class Translator:
                 text = f"({reg} = {indexes[1]}, {head}[{indexes[0]}][{reg}])"
             return text, t
         if kind == "field":
-            return self.field(e)
+            return self.field(e, statement)
         if kind == "inherited":
             return self.inherited_call(e[1], [])
         if kind == "addr":
             if e[1][0] == "name" and self.in_with(e[1][1]) is None:
                 sym = self.lookup(e[1][1])
+                if sym.kind == "param" and sym.type is not None and sym.type.kind == "untyped":
+                    return self.cname(sym), POINTER
                 if sym.kind == "routine":
                     routine = sym.value
                     header = routine.header if isinstance(routine, Routine) else routine
@@ -975,25 +1080,41 @@ class Translator:
         return text[2:-1] if text.startswith("(*") and self.paren(text) == text else f"&{text}"
 
     def set_literal(self, items: list, want: Type | None) -> tuple[str, Type]:
-        """Fold a constant small set literal (elements 0..15) to its bitmask."""
+        """Fold a small set literal (elements 0..31 or dynamic expressions) to its bitmask."""
         mask, hi = 0, -1
+        dyn: list[str] = []
         for item in items:
             if item[0] == "range":
                 lo_v = self.p.fold(self.unit, item[1], self.scope)
                 hi_v = self.p.fold(self.unit, item[2], self.scope)
-                if not isinstance(lo_v, int) or not isinstance(hi_v, int) or lo_v < 0 or hi_v >= 16:
-                    raise Unsupported("expression set")
-                if lo_v <= hi_v:
-                    mask |= ((1 << (hi_v - lo_v + 1)) - 1) << lo_v
-                    hi = max(hi, hi_v)
+                if isinstance(lo_v, int) and isinstance(hi_v, int) and 0 <= lo_v and hi_v < 32:
+                    if lo_v <= hi_v:
+                        mask |= ((1 << (hi_v - lo_v + 1)) - 1) << lo_v
+                        hi = max(hi, hi_v)
+                    continue
+                lo_t, _ = self.expr(item[1], INTEGER)
+                hi_t, _ = self.expr(item[2], INTEGER)
+                self.out.externs["SysSetRange"] = "extern uint32_t SysSetRange(int Lo, int Hi);"
+                dyn.append(f"SysSetRange({lo_t}, {hi_t})")
+                hi = max(hi, 16)
             else:
                 v = self.p.fold(self.unit, item, self.scope)
-                if not isinstance(v, int) or v < 0 or v >= 16:
-                    raise Unsupported("expression set")
-                mask |= 1 << v
-                hi = max(hi, v)
-        size = 2 if hi >= 8 or (want is not None and want.kind == "set" and want.size == 2) else 1
-        text = str(mask) if mask < 10 else hex(mask).upper().replace("0X", "0x")
+                if isinstance(v, int) and 0 <= v < 32:
+                    mask |= 1 << v
+                    hi = max(hi, v)
+                    continue
+                et, _ = self.expr(item, INTEGER)
+                dyn.append(f"(1UL << {self.paren(et)})")
+                hi = max(hi, 16)
+        size = 4 if hi >= 16 or (want is not None and want.kind == "set" and want.size == 4) \
+            else 2 if hi >= 8 or (want is not None and want.kind == "set" and want.size == 2) else 1
+        parts: list[str] = []
+        if mask or not dyn:
+            parts.append(str(mask) if mask < 10 else hex(mask).upper().replace("0X", "0x"))
+        parts.extend(dyn)
+        text = " | ".join(parts) if len(parts) > 1 else parts[0]
+        if len(parts) > 1:
+            text = f"({text})"
         return text, Type("set", size, lo=0, hi=size * 8 - 1)
 
     def binary(self, e: tuple) -> tuple[str, Type]:
@@ -1004,6 +1125,7 @@ class Translator:
             lhs, _ = self.expr(e[2], POINTER)
             rhs = e[3]
             cls: Type | None = None
+            vmt_expr: str | None = None
             if rhs[0] == "name":
                 key = rhs[1].lower()
                 sym = self.scope.get(key) or self.p.find_public(self.unit, key)
@@ -1011,27 +1133,40 @@ class Translator:
                     cls = sym.type
                 elif key in BUILTINS and BUILTINS[key].kind == "external":
                     cls = BUILTINS[key]
-            if cls is None or cls.kind not in ("class", "external") or cls.is_object:
+            elif rhs[0] == "field" and rhs[1][0] == "name":
+                u_key, t_key = rhs[1][1].lower(), rhs[2].lower()
+                if u_key in self.p.public:
+                    sym = self.p.public[u_key].get(t_key)
+                    if sym is not None and sym.kind == "type":
+                        cls = sym.type
+                elif u_key in BUILTIN_UNITS:
+                    cls = BUILTINS.get(t_key) or Type("external", 4, name=rhs[2])
+            if cls is None:
+                vmt_expr, rt = self.expr(rhs, None)
+                if rt.kind not in ("classref", "external"):
+                    raise Unsupported(f"operator {op}")
+                cls = rt.target if rt.target is not None else rt
+            elif cls.kind not in ("class", "external") or cls.is_object:
                 raise Unsupported(f"operator {op}")
-            vmt = f"{cls.name}_VMT"
-            self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+            else:
+                vmt = f"{cls.name}_VMT"
+                self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+                vmt_expr = vmt
             if op == "is":
                 self.out.externs["TObject__InheritsFrom"] = "extern uint8_t TObject__InheritsFrom(void *Obj, void *Vmt);"
-                return f"TObject__InheritsFrom({lhs}, {vmt})", BOOLEAN
+                return f"TObject__InheritsFrom({lhs}, {vmt_expr})", BOOLEAN
             self.out.externs["TObject__AsClass"] = "extern void *TObject__AsClass(void *Obj, void *Vmt);"
-            return f"TObject__AsClass({lhs}, {vmt})", cls
+            return f"TObject__AsClass({lhs}, {vmt_expr})", cls
         lt_text, lt = self.expr(e[2], None)
         rt_text, rt = self.expr(e[3], lt)
+        str_kinds = ("string", "char", "external")
         if op == "+" and (lt.kind == "string" or rt.kind == "string") \
-                and lt.kind in ("string", "char") and rt.kind in ("string", "char"):
-            if lt.kind == "char":
-                lt_tmp = self.string_temp()
-                self.emit_before(f"{self.rtl('SysCharStr')}({lt_tmp}, {lt_text});")
-                lt_text = lt_tmp
-            if rt.kind == "char":
-                rt_tmp = self.string_temp()
-                self.emit_before(f"{self.rtl('SysCharStr')}({rt_tmp}, {rt_text});")
-                rt_text = rt_tmp
+                and (lt.kind in str_kinds or (lt.kind in ("array", "pointer") and lt.target is not None and lt.target.kind == "char")) \
+                and (rt.kind in str_kinds or (rt.kind in ("array", "pointer") and rt.target is not None and rt.target.kind == "char")):
+            if lt.kind != "string":
+                lt_text = self.string(e[2])
+            if rt.kind != "string":
+                rt_text = self.string(e[3])
             if lt_text.startswith("Temp"):
                 temp = lt_text
             else:
@@ -1039,36 +1174,48 @@ class Translator:
                 self.emit_before(f"{self.rtl('PStrLoad')}({temp}, {lt_text});")
             self.emit_before(f"{self.rtl('PStrCat')}({temp}, {rt_text});")
             return temp, STRING
-        if (lt.kind == "string" or rt.kind == "string") and op in ("=", "<>"):
+        if (lt.kind == "string" or rt.kind == "string") and op in ("=", "<>", "<", ">", "<=", ">="):
             left = lt_text if lt.kind == "string" else self.string(e[2])
             right = rt_text if rt.kind == "string" else self.string(e[3])
-            return f"{self.rtl('PStrDiffer')}({left}, {right}) {'==' if op == '=' else '!='} 0", BOOLEAN
+            if op in ("=", "<>"):
+                return f"{self.rtl('PStrDiffer')}({left}, {right}) {'==' if op == '=' else '!='} 0", BOOLEAN
+            self.out.externs["PStrCompare"] = "/* REF ARGS */ extern int PStrCompare(uint8_t *Left, uint8_t *Right);"
+            return f"PStrCompare({left}, {right}) {op} 0", BOOLEAN
         if op == "/" or lt.kind == "real" or rt.kind == "real":
-            if lt.kind not in ("real", "int") or rt.kind not in ("real", "int"):
+            if lt.kind not in ("real", "int", "enum", "external") or rt.kind not in ("real", "int", "enum", "external"):
                 raise Unsupported(f"{lt.kind} operands")
-            if (lt.kind == "real" and lt.size == 6) or (rt.kind == "real" and rt.size == 6):
-                raise Unsupported("real6 operands")
             cop = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">=",
                    "+": "+", "-": "-", "*": "*", "/": "/"}.get(op)
             if cop is None:
                 raise Unsupported(f"real operator {op}")
+            if lt.kind == "real" and lt.size == 6:
+                self.out.externs["DoubleFromReal"] = "extern double DoubleFromReal(TReal V);"
+                lt_text = f"DoubleFromReal({lt_text})"
+            if rt.kind == "real" and rt.size == 6:
+                self.out.externs["DoubleFromReal"] = "extern double DoubleFromReal(TReal V);"
+                rt_text = f"DoubleFromReal({rt_text})"
             if op == "/" and lt.kind == "int" and rt.kind == "int":
                 lt_text = f"(double){self.paren(lt_text)}"
             return f"{self.paren(lt_text)} {cop} {self.paren(rt_text)}", (BOOLEAN if op in ("=", "<>", "<", ">", "<=", ">=") else BUILTINS["double"])
-        if lt.kind == "set" and rt.kind == "set" and lt.size in (1, 2) and rt.size in (1, 2):
-            res_t = lt if lt.size >= rt.size else rt
-            if op == "+":
-                return f"{self.paren(lt_text)} | {self.paren(rt_text)}", res_t
-            if op == "*":
-                return f"{self.paren(lt_text)} & {self.paren(rt_text)}", res_t
-            if op == "-":
-                return f"{self.paren(lt_text)} & ~{self.paren(rt_text)}", res_t
+        if (lt.kind == "set" or rt.kind == "set") and lt.kind in ("set", "external") and rt.kind in ("set", "external"):
+            if lt.size <= 4 and rt.size <= 4:
+                res_t = lt if lt.kind == "set" and lt.size >= rt.size else (rt if rt.kind == "set" else lt)
+                if op == "+":
+                    return f"{self.paren(lt_text)} | {self.paren(rt_text)}", res_t
+                if op == "*":
+                    return f"{self.paren(lt_text)} & {self.paren(rt_text)}", res_t
+                if op == "-":
+                    return f"{self.paren(lt_text)} & ~{self.paren(rt_text)}", res_t
+                if op in ("=", "<>"):
+                    return f"{self.paren(lt_text)} {'==' if op == '=' else '!='} {self.paren(rt_text)}", BOOLEAN
+                if op == "<=":
+                    return f"({self.paren(lt_text)} & ~{self.paren(rt_text)}) == 0", BOOLEAN
+                if op == ">=":
+                    return f"({self.paren(rt_text)} & ~{self.paren(lt_text)}) == 0", BOOLEAN
             if op in ("=", "<>"):
-                return f"{self.paren(lt_text)} {'==' if op == '=' else '!='} {self.paren(rt_text)}", BOOLEAN
-            if op == "<=":
-                return f"({self.paren(lt_text)} & ~{self.paren(rt_text)}) == 0", BOOLEAN
-            if op == ">=":
-                return f"({self.paren(rt_text)} & ~{self.paren(lt_text)}) == 0", BOOLEAN
+                self.out.externs["SysSetEqual"] = "extern uint8_t SysSetEqual(void *A, void *B, uint16_t Size);"
+                sz = max(lt.size, rt.size)
+                return f"SysSetEqual(&{self.paren(lt_text)}, &{self.paren(rt_text)}, {sz}) {'!=' if op == '=' else '=='} 0", BOOLEAN
         if lt.kind in ("string", "set", "real") or rt.kind in ("string", "set", "real"):
             raise Unsupported(f"{lt.kind} operands")
         boolean = lt.kind == "bool" and op in ("and", "or", "xor")
@@ -1115,6 +1262,18 @@ class Translator:
 
     def member_of(self, element: Any, members: Any) -> tuple[str, Type]:
         """`element in members` for set literals and variables; Delphi masks constant elements in place."""
+        if members[0] == "bin" and members[1] in ("+", "-", "*"):
+            lhs, _ = self.member_of(element, members[2])
+            rhs, _ = self.member_of(element, members[3])
+            if members[1] == "+":
+                return f"({self.paren(lhs)} || {self.paren(rhs)})", BOOLEAN
+            if members[1] == "-":
+                return f"({self.paren(lhs)} && !{self.paren(rhs)})", BOOLEAN
+            return f"({self.paren(lhs)} && {self.paren(rhs)})", BOOLEAN
+        if members[0] == "name":
+            sym = self.scope.get(members[1].lower()) or self.p.find_public(self.unit, members[1].lower())
+            if sym is not None and sym.kind == "const" and isinstance(sym.value, tuple) and sym.value[0] == "set":
+                members = sym.value
         if members[0] == "set":
             items = members[1]
             if not items:
@@ -1122,9 +1281,10 @@ class Translator:
             el_text, el_t = self.expr(element, None)
             if "(" in el_text and len(items) > 1:
                 if el_t.size > 2:
-                    raise Unsupported("in a set expression")
-                pin = "_AL" if el_t.size <= 1 else "_AX"
-                prefix, v = f"{pin} = {el_text}, ", pin
+                    prefix, v = "", self.paren(el_text)
+                else:
+                    pin = "_AL" if el_t.size <= 1 else "_AX"
+                    prefix, v = f"{pin} = {el_text}, ", pin
             else:
                 prefix, v = "", self.paren(el_text)
             tests = []
@@ -1139,6 +1299,9 @@ class Translator:
             body = " || ".join(tests)
             return (f"({prefix}{body})" if prefix else f"({body})" if len(tests) > 1 else body), BOOLEAN
         s, t = self.expr(members, None)
+        if t.kind == "external":
+            el_text, _ = self.expr(element, INTEGER)
+            return f"({self.paren(s)} & (1UL << {self.paren(el_text)})) != 0", BOOLEAN
         if t.kind != "set":
             raise Unsupported(f"in {t.kind}")
         if t.size > 2 and members[0] not in ("name", "field", "index", "deref"):
@@ -1223,11 +1386,17 @@ class Translator:
         except Unsupported:
             if low in ZERO_ARG_INTRINSICS:
                 return INTRINSICS[low](self, [])
+            for wtext, wt in reversed(self.withs):
+                if wt.kind == "external" or (wt.kind == "class" and not wt.is_object):
+                    return self.field_of(wtext, wt, name, statement)
             raise
         if s.kind == "member":
-            return self.member(("name", "Self"), name)
+            return self.member(("name", "Self"), name, statement)
         if s.kind == "const":
-            v = self.p.fold(s.unit, s.value, self.p.scopes[s.unit])
+            if isinstance(s.value, tuple) and s.value[0] == "set":
+                return self.set_literal(s.value[1], None)
+            fold_scope = self.scope if low in self.locals else self.p.scopes[s.unit]
+            v = self.p.fold(s.unit, s.value, fold_scope)
             if isinstance(v, float):
                 return repr(v), BUILTINS["double"]
             if isinstance(v, str):
@@ -1238,16 +1407,26 @@ class Translator:
             ctype = CHAR if is_char_const else (s.type if s.type is not None else WORD if 32767 < v <= 65535 else INTEGER)
             return (str(v) if -10 < v < 10 else hex(v) if v >= 0 else str(v)), ctype
         if s.kind == "routine":
+            routine = s.value
+            header = routine.header if isinstance(routine, Routine) else routine
+            if not statement and isinstance(header, Header):
+                req = sum(len(p.names) for p in header.params if p.default is None)
+                if req > 0:
+                    cname = self.cname(s)
+                    self.declare_routine(s, cname, header)
+                    return f"(void *){cname}", Type("proc", 4, header=header)
             return self.call(("call", ("name", name), []), statement)
         if s.kind in ("param", "local") or name.lower() in self.locals and s.kind == "var":
             st = s.type
             if st is None:
                 raise Unsupported(f"untyped name {name}")
+            if statement and st.kind == "proc":
+                return self.call(("call", ("name", name), []), statement, symbol=s)
             if s.kind == "param" and st.kind in ("string", "file"):
                 return self.cname(s), st
             if s.kind == "param" and st.kind == "untyped":
-                raise Unsupported("untyped parameter")
-            if s.kind == "param" and st.kind == "array" and st.size == 0:
+                return self.cname(s), POINTER
+            if s.kind == "param" and st.kind == "array" and (st.size == 0 or st.size <= 4):
                 return self.cname(s), st
             if s.kind == "param" and (s.mode in ("var", "out") or s.mode == "const" and st.size > 4
                                       or st.kind in ("record", "array") and st.size > 4):
@@ -1258,7 +1437,13 @@ class Translator:
         if s.kind == "var":
             if s.type is None:
                 raise Unsupported(f"untyped var {name}")
+            if statement and s.type.kind == "proc":
+                return self.call(("call", ("name", name), []), statement, symbol=s)
             return self.global_var(s), s.type
+        if s.kind == "type" and s.type is not None and s.type.kind in ("class", "external") and not s.type.is_object:
+            vmt = f"{s.type.name}_VMT"
+            self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+            return vmt, Type("classref", 4, target=s.type, name=s.type.name)
         raise Unsupported(f"name of kind {s.kind}")
 
     def alias(self, s: Symbol) -> str:
@@ -1280,26 +1465,59 @@ class Translator:
             return name
         return f"(*({self.ctype(st, '(*)')})&{self.paren(target)})"
 
-    def field(self, e: tuple) -> tuple[str, Type]:
+    def is_unit_qualifier(self, name: str) -> bool:
+        """True if `name` is not shadowed by a local, `with` member, or `Self` member."""
+        low = name.lower()
+        if low in self.scope:
+            return False
+        if self.method_class is not None and (
+            low in self.method_class.fields or low in self.method_class.methods
+            or low in self.method_class.properties or self.vcl_has_member(self.method_class, low)
+        ):
+            return False
+        for _, wt in self.withs:
+            if low in wt.fields or low in wt.methods or low in wt.properties:
+                return False
+        return True
+
+    def unit_member(self, unit_name: str, member_name: str) -> Symbol | None:
+        ukey, mkey = unit_name.lower(), member_name.lower()
+        s = self.p.public.get(ukey, {}).get(mkey)
+        if s is None and ukey == self.unit:
+            s = self.p.scopes[self.unit].get(mkey)
+        return s
+
+    def field(self, e: tuple, statement: bool = False) -> tuple[str, Type]:
         base = e[1]
-        if base[0] == "name" and base[1].lower() in self.p.public and base[1].lower() not in self.scope:
-            s = self.p.public[base[1].lower()].get(e[2].lower())
+        if base[0] == "name" and base[1].lower() in self.p.public and self.is_unit_qualifier(base[1]):
+            s = self.unit_member(base[1], e[2])
             if s is None:
                 raise Unsupported(f"unknown {base[1]}.{e[2]}")
             if s.kind == "routine":
-                return self.call(("call", ("name", e[2]), []), False, symbol=s)
+                return self.call(("call", ("name", e[2]), []), statement, symbol=s)
             return self.name_expr_symbol(s)
-        if base[0] == "name" and base[1].lower() in ("system", "sysutils", "winprocs", "wintypes", "windows", "mmsystem", "dialogs") \
-                and base[1].lower() not in self.scope:
+        if base[0] == "name" and base[1].lower() in BUILTIN_UNITS and self.is_unit_qualifier(base[1]):
             key = e[2].lower()
             if key in INTRINSICS:
                 return INTRINSICS[key](self, [])
             if key in BUILTIN_CONSTS:
                 val, typ = BUILTIN_CONSTS[key]
                 return (str(val) if -10 < val < 10 else hex(val) if val >= 0 else str(val)), typ
+            if key in BUILTINS and BUILTINS[key].kind == "external":
+                vmt = f"{BUILTINS[key].name}_VMT"
+                self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+                return vmt, Type("classref", 4, target=BUILTINS[key], name=BUILTINS[key].name)
+            cname = e[2]
+            if statement:
+                if cname not in self.out.externs:
+                    self.out.externs[cname] = f"extern int32_t {cname}();"
+                return f"{cname}()", Type("external", 4, name=cname)
+            if cname not in self.out.externs:
+                self.out.externs[cname] = f"extern int32_t NEAR {cname};"
+            return cname, Type("external", 4, name=cname)
         if (ctor := self.class_create_expr(base, e[2], [])) is not None:
             return ctor
-        return self.member(base, e[2])
+        return self.member(base, e[2], statement)
 
     def name_expr_symbol(self, s: Symbol) -> tuple[str, Type]:
         if s.kind == "var":
@@ -1307,6 +1525,8 @@ class Translator:
                 raise Unsupported(f"untyped var {s.name}")
             return self.global_var(s), s.type
         if s.kind == "const":
+            if isinstance(s.value, tuple) and s.value[0] == "set":
+                return self.set_literal(s.value[1], None)
             v = self.p.fold(s.unit, s.value, self.p.scopes[s.unit])
             if isinstance(v, float):
                 return repr(v), BUILTINS["double"]
@@ -1315,39 +1535,56 @@ class Translator:
             if not isinstance(v, int):
                 raise Unsupported("non-integer constant")
             return str(v), s.type if s.type is not None else INTEGER
+        if s.kind == "type" and s.type is not None:
+            if s.type.kind in ("class", "external") and not s.type.is_object:
+                vmt = f"{s.type.name}_VMT"
+                self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+                return vmt, Type("classref", 4, target=s.type, name=s.type.name)
+            return s.type.name or s.name, s.type
         raise Unsupported(f"qualified {s.kind}")
 
-    def member(self, base: Any, name: str) -> tuple[str, Type]:
+    def member(self, base: Any, name: str, statement: bool = False) -> tuple[str, Type]:
         if base == ("name", "Self"):
             if self.method_class is None:
                 raise Unsupported("Self outside method")
             text, t = "Self", self.method_class
         else:
             text, t = self.expr(base, None)
-        return self.field_of(text, t, name)
+        return self.field_of(text, t, name, statement)
 
-    def field_of(self, text: str, t: Type, name: str) -> tuple[str, Type]:
+    def field_of(self, text: str, t: Type, name: str, statement: bool = False) -> tuple[str, Type]:
         key = name.lower()
         if t.kind == "record":
             if key not in t.fields:
+                if t.name.lower() == "tsearchrec" and key == "finddata":
+                    return f"((struct TSearchRecWin32 *)&{self.paren(text)})->FindData", Type("external", 4, name="TWin32FindData")
                 raise Unsupported(f"no field {name}")
             c = self.field_name(key, t)
             if self.struct(t) in self.out.variants:
                 return f"{text}.v.{c}.{c}", t.fields[key][1]
             return f"{text}.{c}", t.fields[key][1]
         if t.kind == "pointer" and t.target is not None and t.target.kind == "record":
-            raise Unsupported("implicit dereference")
+            return self.field_of(f"(*{self.paren(text)})", t.target, name, statement)
         if t.kind in ("class", "external") and not t.is_object and key == "free":
             self.out.externs["TObject__Free"] = "extern void TObject__Free(void *Self);"
             return f"TObject__Free({text})", Type("void", 0)
         if t.kind == "class" and not t.is_object:
             if key in t.fields:
-                off, ft = t.fields[key]
-                if off is None:
-                    raise Unsupported("field of a class with an external parent")
+                _, ft = t.fields[key]
                 sname = self.struct(t)
                 return f"((struct {sname} *){text})->{self.field_name(key, t)}", ft
             if key in t.methods:
+                header, owner = t.methods[key]
+                req = sum(len(p.names) for p in header.params if p.default is None)
+                if req > 0 and not statement:
+                    cname = f"{owner}__{header.name}"
+                    owner_unit = next((u for u, sc in self.p.scopes.items() if owner.lower() in sc and sc[owner.lower()].kind == "type"), self.unit)
+                    if cname not in self.out.externs:
+                        params = self.c_params(header, owner_unit, t)
+                        self.out.externs[cname] = f"extern {self.result_ctype(header, owner_unit)} {cname}({params});"
+                    self.out.externs["pas_TMethod"] = "struct pas_TMethod { void *Code; void *Self; };"
+                    self.out.externs["MakeMethod"] = "extern struct pas_TMethod MakeMethod(void *Code, void *Self);"
+                    return f"MakeMethod((void *){cname}, {text})", Type("proc", 8, of_object=True)
                 return self.method_call_on(text, t, name, [])
             if (vcl := self.vcl_member(text, t, key)) is not None:
                 return vcl
@@ -1360,11 +1597,33 @@ class Translator:
                         return self.field_of(text, t, reader)
                     if rkey in t.methods:
                         return self.method_call_on(text, t, reader, [])
-            raise Unsupported(f"class member {name}")
+            if key == "classtype":
+                self.out.externs["TObject__ClassType"] = "extern void *TObject__ClassType(void *Self);"
+                return f"TObject__ClassType({text})", Type("classref", 4, target=t, name=t.name)
+            anc = t.parent
+            while anc is not None and anc.kind == "class":
+                anc = anc.parent
+            anc_name = anc.name if anc is not None and anc.name else "TObject"
+            if statement:
+                fn = f"{anc_name}__{name}"
+                if fn not in self.out.externs:
+                    self.out.externs[fn] = f"extern void {fn}(void *Self);"
+                return f"{fn}({text})", Type("void", 0)
+            return f"((struct {anc_name} *){self.paren(text)})->{name}", Type("external", 4, name=f"{anc_name}_{name}")
         if t.kind == "external":
             if (vcl := self.vcl_member(text, t, key)) is not None:
                 return vcl
-            raise Unsupported(f"member of {t.kind}")
+            if statement:
+                fn = f"{t.name}__{name}"
+                if fn not in self.out.externs:
+                    self.out.externs[fn] = f"extern void {fn}(void *Self);"
+                return f"{fn}({text})", Type("void", 0)
+            return f"((struct {t.name} *){self.paren(text)})->{name}", Type("external", 4, name=f"{t.name}_{name}")
+        if t.kind == "classref":
+            fn = f"{t.name}__{name}"
+            if fn not in self.out.externs:
+                self.out.externs[fn] = f"extern int32_t {fn}();"
+            return f"{fn}({text})", Type("external", 4, name=f"{t.name}_{name}")
         if t.kind == "class" and t.is_object:
             if key in t.fields:
                 sname = self.struct(t)
@@ -1389,16 +1648,32 @@ class Translator:
 
     def vcl_has_member(self, t: Type, key: str) -> bool:
         chain = self.vcl_chain(t)
-        if chain & {"tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"}:
+        if chain & {"tform", "tcontrol", "twincontrol", "tcustomcontrol", "tgraphiccontrol",
+                    "timage", "tpanel", "tedit", "tcustomedit", "tbutton", "tlabel", "tspeedbutton"}:
             if key in ("left", "top", "width", "height", "visible", "enabled", "refresh", "hide", "show",
-                       "bringtofront", "clientwidth", "clientheight", "focused", "repaint", "setfocus", "setbounds", "tag",
-                       "caption", "text", "color", "cursor"):
+                       "bringtofront", "sendtoback", "clientwidth", "clientheight", "clientrect", "boundsrect",
+                       "focused", "repaint", "invalidate", "setfocus", "setbounds", "tag", "parent",
+                       "caption", "text", "color", "cursor", "handle", "handleallocated", "font", "canvas",
+                       "brush", "mousecapture", "componentstate", "controlstyle", "controlstate",
+                       "perform", "screentoclient", "clienttoscreen", "onhide", "onshow", "onclose",
+                       "oncreate", "ondestroy", "onresize", "onpaint", "onkeydown", "onkeyup", "onkeypress",
+                       "onmousedown", "onmouseup", "onmousemove", "onclick",
+                       "createparams", "createwnd", "destroywnd", "wndproc", "defaulthandler", "doublebuffered"):
                 return True
-            if key in ("close", "canvas", "windowstate") and "tform" in chain:
+            if key in ("close", "windowstate", "borderstyle", "position", "modalresult", "showmodal",
+                       "activecontrol", "keypreview", "pixelsperinch", "release", "icon") and "tform" in chain:
                 return True
-            if key in ("canvas", "picture", "stretch") and "timage" in chain:
+            if key in ("picture", "stretch") and "timage" in chain:
                 return True
-        if "tbitmap" in chain and key in ("canvas", "width", "height", "loadfromfile", "assign"):
+            if key in ("selstart", "sellength", "seltext", "maxlength", "selectall", "readonly",
+                       "modified", "borderstyle", "passwordchar") and (chain & {"tedit", "tcustomedit"}):
+                return True
+        if "tthread" in chain and key in ("terminated", "freeonterminate", "priority", "suspended",
+                                          "handle", "threadid", "returnvalue", "onterminate",
+                                          "resume", "suspend", "terminate", "waitfor", "synchronize"):
+            return True
+        if "tbitmap" in chain and key in ("canvas", "width", "height", "loadfromfile", "assign",
+                                          "pixelformat", "handle", "palette", "scanline", "transparentcolor"):
             return True
         if "tpicture" in chain and key in ("graphic", "width", "height", "loadfromfile", "assign"):
             return True
@@ -1407,7 +1682,68 @@ class Translator:
         if "tmediaplayer" in chain and key in ("open", "close", "play", "stop", "eject", "position", "length", "mode",
                                                "filename", "error", "deviceid", "displayrect", "tag"):
             return True
+        if "tcanvas" in chain and key in ("handle", "brush", "pen", "font", "copymode", "cliprect", "pixels"):
+            return True
+        if "tlist" in chain and key in ("list", "items", "capacity", "count", "add", "delete",
+                                        "clear", "indexof", "remove", "pack"):
+            return True
+        if key in ("free", "classtype", "classname", "inheritsfrom", "dispatch", "owner", "components", "componentcount",
+                   "visible", "copymode", "pixelformat", "bordericons", "bounds", "size", "count", "add"):
+            return True
         return False
+
+    def property_assign(self, lhs: Any, rhs: Any) -> list[str] | None:
+        """Lower assignment to a user-defined class `property` via its `write` field or setter method."""
+        if lhs[0] == "field":
+            base, attr = lhs[1], lhs[2].lower()
+            if base == ("name", "Self"):
+                if self.method_class is None:
+                    return None
+                text, t = "Self", self.method_class
+            else:
+                saved = (
+                    list(self.before) if self.before is not None else None,
+                    self.strings, self.temps, dict(self.out.externs),
+                    dict(self.out.structs), dict(self.out.struct_names),
+                    len(self.out.types), set(self.out.variants),
+                )
+                try:
+                    text, t = self.expr(base, None)
+                except Unsupported:
+                    self.before, self.strings, self.temps = saved[0], saved[1], saved[2]
+                    self.out.externs, self.out.structs, self.out.struct_names = saved[3], saved[4], saved[5]
+                    del self.out.types[saved[6]:]
+                    self.out.variants = saved[7]
+                    return None
+        elif lhs[0] == "name" and self.method_class is not None:
+            attr = lhs[1].lower()
+            if attr in self.locals or attr in self.method_class.fields:
+                return None
+            text, t = "Self", self.method_class
+        else:
+            return None
+        if t.kind != "class" or t.is_object or attr not in t.properties:
+            return None
+        _, spec, _ = t.properties[attr]
+        writer = spec.get("write")
+        if not isinstance(writer, str):
+            return None
+        wkey = writer.lower()
+        if wkey in t.methods:
+            call_text, _ = self.method_call_on(text, t, writer, [rhs])
+            return [call_text + ";"]
+        if wkey in t.fields:
+            target, ttype = self.field_of(text, t, writer)
+            if ttype.kind == "string":
+                return [f"{self.rtl('PStrStore')}({self.string(rhs)}, {target}, {ttype.hi});"]
+            if ttype.kind == "proc" and ttype.of_object:
+                if (mp := self.method_ptr(rhs)) is not None:
+                    return [f"{target}.Code = (void *){mp[0]};", f"{target}.Self = {mp[1]};"]
+                if rhs == ("nil",):
+                    return [f"{target}.Code = 0;", f"{target}.Self = 0;"]
+            val, vtype = self.expr(rhs, ttype)
+            return [f"{target} = {self.convert(val, vtype, ttype)};"]
+        return None
 
     def vcl_assign(self, lhs: Any, rhs: Any) -> str | None:
         """Emit VCL property setter calls matching `vcl.h` when assigning to known VCL properties."""
@@ -1677,11 +2013,18 @@ class Translator:
         if method.lower() != "create":
             return None
         cls: Type | None = None
-        if base[0] == "field" and base[1][0] == "name" and base[1][1].lower() in self.p.public \
-                and base[1][1].lower() not in self.scope:
-            sym = self.p.public[base[1][1].lower()].get(base[2].lower())
-            if sym is not None and sym.kind == "type":
-                cls = sym.type
+        if base[0] == "field" and base[1][0] == "name" and base[1][1].lower() not in self.scope:
+            unit_key = base[1][1].lower()
+            if unit_key in self.p.public:
+                sym = self.p.public[unit_key].get(base[2].lower())
+                if sym is not None and sym.kind == "type":
+                    cls = sym.type
+            elif unit_key in BUILTIN_UNITS:
+                key = base[2].lower()
+                if key in BUILTINS and BUILTINS[key].kind == "external":
+                    cls = BUILTINS[key]
+                else:
+                    cls = Type("external", 4, name=base[2])
         elif base[0] == "name":
             key = base[1].lower()
             sym = self.scope.get(key) or self.p.find_public(self.unit, key)
@@ -1713,7 +2056,11 @@ class Translator:
         if not values:
             self.out.externs["TObject__Create"] = "extern void *TObject__Create(uint8_t Alloc, void *Vmt);"
             return f"TObject__Create((_AL = 1, _AL), {vmt})", cls
-        return None
+        cargs = [self.expr(v, None)[0] for v in values]
+        fn = f"{cname}__Create"
+        if fn not in self.out.externs:
+            self.out.externs[fn] = f"extern void *{fn}();"
+        return f"{fn}({', '.join([*cargs, '(_AL = 1, _AL)', vmt])})", cls
 
     def call(self, e: tuple, statement: bool, symbol: Symbol | None = None) -> tuple[str, Type]:
         fn = e[1]
@@ -1722,8 +2069,8 @@ class Translator:
                 return self.inherited_call(fn[1], e[2])
             if fn[0] == "field":
                 base = fn[1]
-                if base[0] == "name" and base[1].lower() in self.p.public and base[1].lower() not in self.scope:  # Unit.Name(...)
-                    s = self.p.public[base[1].lower()].get(fn[2].lower())
+                if base[0] == "name" and base[1].lower() in self.p.public and self.is_unit_qualifier(base[1]):  # Unit.Name(...)
+                    s = self.unit_member(base[1], fn[2])
                     if s is None:
                         raise Unsupported(f"unknown {base[1]}.{fn[2]}")
                     if s.kind == "type":
@@ -1731,20 +2078,55 @@ class Translator:
                             raise Unsupported("bad typecast")
                         return self.cast(s.type, e[2])
                     return self.call(e, statement, symbol=s)
-                if base[0] == "name" and base[1].lower() in ("system", "sysutils", "winprocs", "wintypes", "windows", "mmsystem", "dialogs") \
-                        and base[1].lower() not in self.scope and fn[2].lower() in INTRINSICS:
-                    return INTRINSICS[fn[2].lower()](self, e[2])
+                if base[0] == "name" and base[1].lower() in BUILTIN_UNITS and self.is_unit_qualifier(base[1]):
+                    key = fn[2].lower()
+                    if key in INTRINSICS:
+                        return INTRINSICS[key](self, e[2])
+                    if key in BUILTINS:
+                        return self.cast(BUILTINS[key], e[2])
+                    cargs = [self.expr(v, None)[0] for v in e[2]]
+                    cname = fn[2]
+                    if cname not in self.out.externs:
+                        self.out.externs[cname] = f"extern int32_t {cname}();"
+                    return f"{cname}({', '.join(cargs)})", Type("external", 4, name=cname)
                 if (ctor := self.class_create_expr(base, fn[2], e[2])) is not None:
                     return ctor
                 return self.method_call(fn, e[2])
             if fn[0] != "name":
-                raise Unsupported("call through an expression")
+                callee, ct = self.expr(fn, None)
+                cargs = [self.expr(v, None)[0] for v in e[2]]
+                if ct.kind == "proc" and ct.of_object:
+                    return f"((void (*)()){callee}.Code)({', '.join([*cargs, f'{callee}.Self'])})", Type("external", 4, name="call")
+                return f"((void (*)()){callee})({', '.join(cargs)})", Type("external", 4, name="call")
             low = fn[1].lower()
-            if low in INTRINSICS:
-                return INTRINSICS[low](self, e[2])
             if (wm := self.in_with_method(fn[1], e[2])) is not None:
                 return wm
-            s = self.lookup(fn[1])
+            if self.method_class is not None and (
+                low in self.method_class.methods
+                or (low in self.method_class.fields and self.method_class.fields[low][1].kind in ("proc", "external"))
+            ):
+                return self.method_call(("field", ("name", "Self"), fn[1]), e[2])
+            user_sym = self.scope.get(low) or self.p.find_public(self.unit, low)
+            if user_sym is not None and (
+                user_sym.kind == "routine"
+                or (user_sym.kind in ("param", "local", "var") and user_sym.type is not None and user_sym.type.kind == "proc")
+            ):
+                return self.call(e, statement, symbol=user_sym)
+            if low == "close" and not e[2] and self.method_class is not None:
+                return self.method_call(("field", ("name", "Self"), fn[1]), e[2])
+            if low in INTRINSICS:
+                return INTRINSICS[low](self, e[2])
+            try:
+                s = self.lookup(fn[1])
+            except Unsupported:
+                for wtext, wt in reversed(self.withs):
+                    if wt.kind == "external" or (wt.kind == "class" and not wt.is_object):
+                        cargs = [self.expr(v, None)[0] for v in e[2]]
+                        mfn = f"{wt.name}__{fn[1]}"
+                        if mfn not in self.out.externs:
+                            self.out.externs[mfn] = f"extern int32_t {mfn}();"
+                        return f"{mfn}({', '.join([wtext, *cargs])})", Type("external", 4, name=mfn)
+                raise
             if s.kind == "type":
                 if s.type is None:
                     raise Unsupported("bad typecast")
@@ -1753,13 +2135,21 @@ class Translator:
                 return self.method_call(("field", ("name", "Self"), fn[1]), e[2])
             symbol = s
         if symbol.kind in ("param", "local", "var") and symbol.type is not None \
-                and symbol.type.kind == "proc" and not symbol.type.of_object and symbol.type.header is not None:
-            pheader = symbol.type.header
+                and symbol.type.kind == "proc":
             callee = self.global_var(symbol) if symbol.kind == "var" and symbol.name.lower() not in self.locals else self.cname(symbol)
-            args = self.args(pheader, symbol.unit, e[2])
-            params = self.c_params(pheader, symbol.unit, None)
-            ret = self.result_ctype(pheader, symbol.unit)
-            result = self.p.type_of(symbol.unit, pheader.result, self.p.scopes[symbol.unit]) if pheader.result is not None else Type("void", 0)
+            pheader = symbol.type.header
+            if pheader is not None:
+                args = self.args(pheader, symbol.unit, e[2])
+                params = self.c_params(pheader, symbol.unit, BUILTINS["tobject"] if symbol.type.of_object else None)
+                ret = self.result_ctype(pheader, symbol.unit)
+                result = self.p.type_of(symbol.unit, pheader.result, self.p.scopes[symbol.unit]) if pheader.result is not None else Type("void", 0)
+            else:
+                args = [self.expr(v, None)[0] for v in e[2]]
+                params = ""
+                ret = "void"
+                result = Type("void", 0)
+            if symbol.type.of_object:
+                return f"(({ret} (*)({params})){callee}.Code)({', '.join([*args, f'{callee}.Self'])})", result
             return f"(({ret} (*)({params})){callee})({', '.join(args)})", result
         if symbol.kind != "routine":
             raise Unsupported(f"call of {symbol.kind}")
@@ -1771,12 +2161,12 @@ class Translator:
         cname = self.cname(symbol)
         self.declare_routine(symbol, cname, header, enclosing=enclosing)
         if self.returns_string(header, symbol.unit):
-            if statement:
-                raise Unsupported("string function as a statement")
             args = self.args(header, symbol.unit, e[2])
             if enclosing:
                 args.append("_BP")
             temp = self.string_temp()  # allocated after those of its arguments
+            if statement:
+                return f"{cname}({', '.join([temp] + args)})", STRING
             self.emit_before(f"{cname}({', '.join([temp] + args)});")
             return temp, STRING
         args = self.args(header, symbol.unit, e[2])
@@ -1792,7 +2182,17 @@ class Translator:
             sym = self.scope.get(values[0][1].lower())
             if sym is not None and sym.kind == "param" and sym.type is not None and sym.type.kind == "untyped":
                 return f"(*({self.ctype(to, '(*)')}){self.cname(sym)})", to
+        if values[0][0] == "deref":
+            ptr_text, ptr_t = self.expr(values[0][1], None)
+            if ptr_t.kind in ("pointer", "external"):
+                if to.kind == "array" and to.target is not None:
+                    return f"(({self.ctype(to.target, '*')})({ptr_text}))", to
+                return f"(*({self.ctype(to, '*')})({ptr_text}))", to
         text, t = self.expr(values[0], to)
+        if to.kind == "string":
+            return self.string(values[0]), STRING
+        if to.kind == "real" and t.kind in ("int", "real", "enum", "external"):
+            return f"(double)({text})", to
         if to.kind in ("int", "bool", "char", "enum") and t.kind in ("int", "bool", "char", "enum"):
             if to.size == 1 and t.size == 2 and values[0][0] == "bin" and "_AX" not in text:  # Delphi computes in AX
                 return f"({scalar(to)})(_AX = {text})", to
@@ -1809,8 +2209,17 @@ class Translator:
             return f"({self.ctype(to)})({text})", to
         if to.kind in ("int", "bool", "char", "enum") and t.kind == "set" and t.size in (1, 2):
             return f"({scalar(to)})({text})", to
+        if to.kind == "pointer" and t.kind == "string":
+            return f"(({self.ctype(to)})({text} + 1))", to
+        if to.kind in ("int", "bool", "char", "enum", "pointer", "class", "external", "classref") \
+                and t.kind in ("int", "bool", "char", "enum", "pointer", "class", "external", "classref"):
+            return f"({self.ctype(to)})({text})", to
         if to.size > 0 and to.size == t.size and to.kind in ("record", "int", "bool", "char", "enum", "pointer", "class", "external", "set", "real") \
                 and t.kind in ("record", "int", "bool", "char", "enum", "pointer", "class", "external", "set", "real"):
+            return f"(*({self.ctype(to, '*')})({self.address(text)}))", to
+        if to.kind == "pointer":
+            return f"(({self.ctype(to)})({text}))", to
+        if t.kind == "external":
             return f"(*({self.ctype(to, '*')})({self.address(text)}))", to
         raise Unsupported("typecast")
 
@@ -1841,6 +2250,15 @@ class Translator:
                     cname = self.cname(sym)
                     self.declare_routine(sym, cname, rheader)
                     out.append(f"(void *){cname}")
+                    continue
+            if t.kind == "proc" and t.of_object:
+                self.out.externs["pas_TMethod"] = "struct pas_TMethod { void *Code; void *Self; };"
+                self.out.externs["MakeMethod"] = "extern struct pas_TMethod MakeMethod(void *Code, void *Self);"
+                if v == ("nil",):
+                    out.append("MakeMethod(0, 0)")
+                    continue
+                if (mp := self.method_ptr(v)) is not None:
+                    out.append(f"MakeMethod((void *){mp[0]}, {mp[1]})")
                     continue
             by_ref = prm.mode in ("var", "out") or prm.mode == "const" and t.size > 4 or t.kind in ("record", "array") and t.size > 4
             text, vt = self.expr(v, t)
@@ -1935,14 +2353,40 @@ class Translator:
         key = name.lower()
         if (vcl := self.vcl_method(text, t, key, values)) is not None:
             return vcl
+        if t.kind in ("external", "classref"):
+            cargs = [self.expr(v, None)[0] for v in values]
+            fn = f"{t.name}__{name}"
+            if fn not in self.out.externs:
+                self.out.externs[fn] = f"extern int32_t {fn}();"
+            return f"{fn}({', '.join([*cargs, text])})", Type("external", 4, name=f"{t.name}_{name}")
         if t.kind != "class":
             raise Unsupported(f"method of {t.kind}")
+        if key not in t.methods and key in t.fields:
+            _, ft = t.fields[key]
+            if ft.kind in ("proc", "external"):
+                field_expr, _ = self.field_of(text, t, name)
+                cargs = [self.expr(v, None)[0] for v in values]
+                if ft.kind == "proc" and ft.of_object:
+                    return f"((void (*)()){field_expr}.Code)({', '.join([*cargs, f'{field_expr}.Self'])})", Type("void", 0)
+                return f"((void (*)()){field_expr})({', '.join(cargs)})", Type("void", 0)
         if key not in t.methods:
+            # Check external ancestor fallback (e.g. inherited VCL method on TForm/TThread/TGraphicControl)
+            cur = t.parent
+            while cur is not None:
+                if cur.kind == "external":
+                    cargs = [self.expr(v, None)[0] for v in values]
+                    fn = f"{cur.name}__{name}"
+                    if fn not in self.out.externs:
+                        self.out.externs[fn] = f"extern int32_t {fn}();"
+                    return f"{fn}({', '.join([*cargs, text])})", Type("external", 4, name=f"{cur.name}_{name}")
+                cur = cur.parent if cur.kind == "class" else None
             raise Unsupported(f"method {name}")
         header, owner = t.methods[key]
         if "virtual" in header.directives or "dynamic" in header.directives or "override" in header.directives:
             if t.is_object and key in t.vmt_slots and t.vmt_offset is not None:
                 return self.emit_object_virtual_call(text, t, header, owner, t.vmt_slots[key], values)
+            if not t.is_object:
+                return self.emit_method_call(text, t, header, owner, values)
             raise Unsupported("virtual method")
         extra: list[str] = []
         if t.is_object and header.kind == "constructor":
@@ -1972,18 +2416,40 @@ class Translator:
         return f"(*({fn_type} NEAR *)({vmt} + {hex(slot)}))({', '.join([*args, text])})", result
 
     def inherited_call(self, name: str | None, values: list) -> tuple[str, Type]:
-        if self.method_class is None or self.method_class.parent is None or self.method_class.parent.kind != "class":
+        if self.method_class is None:
             raise Unsupported("expression inherited")
         parent = self.method_class.parent
-        mname = name or self.routine.header.name.rpartition(".")[2]
-        key = mname.lower()
-        if key not in parent.methods:
+        if parent is None and not self.method_class.is_object:
+            parent = BUILTINS["tobject"]
+        if parent is None:
             raise Unsupported("expression inherited")
-        header, owner = parent.methods[key]
-        if name is None and not values:
-            values = [("name", n) for p in self.routine.header.params for n in p.names]
-        extra = ["(_AX = 0, _AX)"] if parent.is_object and header.kind in ("constructor", "destructor") else []
-        return self.emit_method_call("Self", parent, header, owner, values, extra)
+        mname = name or self.routine.header.name.rpartition(".")[2]
+        if parent.kind == "class":
+            key = mname.lower()
+            if key in parent.methods:
+                header, owner = parent.methods[key]
+                if name is None and not values:
+                    values = [("name", n) for p in self.routine.header.params for n in p.names]
+                extra = ["(_AX = 0, _AX)"] if parent.is_object and header.kind in ("constructor", "destructor") else []
+                return self.emit_method_call("Self", parent, header, owner, values, extra)
+            cur = parent.parent
+            while cur is not None and cur.kind == "class":
+                cur = cur.parent
+            parent = cur or (BUILTINS["tobject"] if not parent.is_object else None)
+            if parent is None:
+                raise Unsupported("expression inherited")
+        if parent.kind == "external":
+            if name is None and not values:
+                values = [("name", n) for p in self.routine.header.params for n in p.names]
+            args = [self.expr(v, None)[0] for v in values]
+            cname = f"{parent.name}__{mname}"
+            kind = self.routine.header.kind if name is None else ("constructor" if mname.lower() == "create" else "destructor" if mname.lower() == "destroy" else "procedure")
+            tail = ["(_AL = 0, _AL)", "Self"] if kind in ("constructor", "destructor") else ["Self"]
+            if cname not in self.out.externs:
+                ret = "void *" if kind == "constructor" else "void"
+                self.out.externs[cname] = f"extern {ret} {cname}();"
+            return f"{cname}({', '.join([*args, *tail])})", (parent if kind == "constructor" else Type("void", 0))
+        raise Unsupported("expression inherited")
 
     def emit_method_call(self, text: str, t: Type, header: Header, owner: str, values: list, extra: list[str] | None = None) -> tuple[str, Type]:
         cname = f"{owner}__{header.name}"
@@ -2066,10 +2532,15 @@ def intrinsic_freeandnil(tr: Translator, args: list) -> tuple[str, Type]:
 
 def intrinsic_read(tr: Translator, args: list, ln: bool) -> tuple[str, Type]:
     if not args:
-        raise Unsupported("Read without file")
+        fn = "ReadLnStd" if ln else "ReadStd"
+        tr.out.externs[fn] = f"extern void {fn}(void);"
+        return f"{fn}()", Type("void", 0)
     file, ft = tr.expr(args[0], None)
     if ft.kind != "file":
-        raise Unsupported("Read without file")
+        fn = "ReadLnStd" if ln else "ReadStd"
+        tr.out.externs[fn] = f"extern void {fn}();"
+        cargs = [tr.expr(a, None)[0] for a in args]
+        return f"{fn}({', '.join(cargs)})", Type("void", 0)
     end_fn = "ReadLnEnd" if ln else "ReadEnd"
     tr.out.externs[end_fn] = f"extern void {end_fn}(void *F);"
     ops: list[str] = []
@@ -2151,11 +2622,13 @@ def intrinsic_bound(tr: Translator, args: list, which: int) -> tuple[str, Type]:
             text, t = tr.expr(args[0], None)
         finally:
             tr.out.structs, tr.out.externs = saved
-        if t.kind == "array" and t.size == 0:
+        if t.kind == "array" and t.hi < t.lo:
             if which == 0:
                 return "0", INTEGER
-            if args[0][0] == "name":
+            if t.size == 0 and args[0][0] == "name":
                 return f"{text}_High", INTEGER
+            tr.out.externs["DynArrayLength"] = "extern int DynArrayLength(void *Array);"
+            return f"(DynArrayLength({text}) - 1)", INTEGER
         b = type_bounds(t)
         if b is None:
             raise Unsupported("Low/High of unbounded type")
@@ -2244,8 +2717,12 @@ def intrinsic_getmem(tr: Translator, args: list) -> tuple[str, Type]:
 
 
 def intrinsic_freemem(tr: Translator, args: list) -> tuple[str, Type]:
+    if len(args) == 1:
+        tr.out.externs["SysFreeMem"] = "extern void SysFreeMem(void *P);"
+        slot = pointer_slot(tr, args[0])
+        return f"SysFreeMem({slot})", Type("void", 0)
     if len(args) != 2:
-        raise Unsupported("FreeMem without size")
+        raise Unsupported("FreeMem arguments")
     tr.out.externs["FreeMem"] = "extern void FreeMem(TObject P, uint16_t Size);"
     slot = pointer_slot(tr, args[0])
     size, _ = tr.expr(args[1], WORD)
@@ -2283,6 +2760,18 @@ def intrinsic_sizeof(tr: Translator, args: list) -> tuple[str, Type]:
 def intrinsic_length(tr: Translator, args: list) -> tuple[str, Type]:
     if len(args) != 1:
         raise Unsupported("Length arguments")
+    saved = copy.deepcopy((tr.out.structs, tr.out.externs))
+    try:
+        text, t = tr.expr(args[0], None)
+    except Unsupported:
+        tr.out.structs, tr.out.externs = saved
+        return f"{tr.string(args[0])}[0]", Type("int", 1)
+    if t.kind == "array":
+        if t.hi < t.lo:
+            tr.out.externs["DynArrayLength"] = "extern int DynArrayLength(void *Array);"
+            return f"DynArrayLength({text})", INTEGER
+        return str(t.hi - t.lo + 1), INTEGER
+    tr.out.structs, tr.out.externs = saved
     return f"{tr.string(args[0])}[0]", Type("int", 1)
 
 
@@ -2409,6 +2898,18 @@ def intrinsic_halt(tr: Translator, args: list) -> tuple[str, Type]:
 def intrinsic_copy(tr: Translator, args: list) -> tuple[str, Type]:
     if len(args) != 3:
         raise Unsupported("Copy arguments")
+    saved = copy.deepcopy((tr.out.structs, tr.out.externs))
+    try:
+        arr_text, arr_t = tr.expr(args[0], None)
+    except Unsupported:
+        tr.out.structs, tr.out.externs = saved
+        arr_text, arr_t = "", None
+    if arr_t is not None and arr_t.kind == "array":
+        idx, _ = tr.expr(args[1], INTEGER)
+        cnt, _ = tr.expr(args[2], INTEGER)
+        tr.out.externs["DynArrayCopy"] = "extern void *DynArrayCopy(void *Array, int Index, int Count);"
+        return f"DynArrayCopy({arr_text}, {idx}, {cnt})", arr_t
+    tr.out.structs, tr.out.externs = saved
     tr.out.externs["SysCopy"] = "/* STRING RESULT */ extern void SysCopy(uint8_t *Temp, uint8_t *S, int Index, int Count);"
     s = tr.string(args[0])
     idx, _ = tr.expr(args[1], INTEGER)
@@ -2494,12 +2995,16 @@ def intrinsic_set_mutate(tr: Translator, args: list, add: bool) -> tuple[str, Ty
     if len(args) != 2:
         raise Unsupported("Include/Exclude arguments")
     target, tt = tr.lvalue(args[0])
-    if tt.kind != "set" or tt.size not in (1, 2) or tt.lo != 0:
+    if tt.kind != "set" or tt.lo != 0:
         raise Unsupported("Include/Exclude on large set")
     elem, _ = tr.expr(args[1], BYTE)
-    cast = "uint8_t" if tt.size == 1 else "uint16_t"
+    if tt.size in (1, 2):
+        cast = "uint8_t" if tt.size == 1 else "uint16_t"
+        op = "|= " if add else "&= ~"
+        return f"({target} {op}({cast})(1 << {tr.paren(elem)}))", Type("void", 0)
     op = "|= " if add else "&= ~"
-    return f"({target} {op}({cast})(1 << {tr.paren(elem)}))", Type("void", 0)
+    p = tr.paren(elem)
+    return f"(((uint8_t *)&{target})[{p} >> 3] {op}(uint8_t)(1 << ({p} & 7)))", Type("void", 0)
 
 
 def intrinsic_upcase(tr: Translator, args: list) -> tuple[str, Type]:
@@ -2579,6 +3084,25 @@ def intrinsic_setlength(tr: Translator, args: list) -> tuple[str, Type]:
     raise Unsupported(f"SetLength of {t.kind}")
 
 
+def intrinsic_format(tr: Translator, args: list) -> tuple[str, Type]:
+    if len(args) != 2:
+        raise Unsupported("Format arguments")
+    tr.out.externs["Format"] = "/* STRING RESULT */ extern void Format(uint8_t *Result, uint8_t *Fmt, ...);"
+    fmt = tr.string(args[0])
+    elems = args[1][1] if isinstance(args[1], tuple) and args[1][0] == "set" else [args[1]]
+    vals = [tr.expr(x, None)[0] for x in elems]
+    temp = tr.string_temp()
+    tr.emit_before(f"Format({', '.join([temp, fmt, *vals])});")
+    return temp, STRING
+
+
+def intrinsic_write(tr: Translator, args: list, ln: bool) -> tuple[str, Type]:
+    fn = "WriteLn" if ln else "Write"
+    tr.out.externs[fn] = f"extern void {fn}(...);"
+    vals = [tr.expr(a, None)[0] for a in args]
+    return f"{fn}({', '.join(vals)})", Type("void", 0)
+
+
 def intrinsic_win_api(name: str, decl: str, ret: Type, arg_specs: tuple[tuple[str, Type], ...]):
     """Lower a Win16/Win32 API call (`win16.h`) with exact argument modes (`val`, `ref`, `str`)."""
     def translate(tr: Translator, args: list) -> tuple[str, Type]:
@@ -2599,7 +3123,56 @@ def intrinsic_win_api(name: str, decl: str, ret: Type, arg_specs: tuple[tuple[st
     return translate
 
 
-ZERO_ARG_INTRINSICS = frozenset({"ioresult", "randomize", "halt", "date", "gettickcount"})
+def intrinsic_ext_api(name: str, ret: Type = INTEGER, string_result: bool = False):
+    """Lower a standard Win32/RTL/Math/WinSock external API call."""
+    def translate(tr: Translator, args: list) -> tuple[str, Type]:
+        cargs = [tr.expr(a, None)[0] for a in args]
+        if string_result:
+            tr.out.externs[name] = f"/* STRING RESULT */ extern void {name}(uint8_t *Result, ...);"
+            temp = tr.string_temp()
+            tr.emit_before(f"{name}({', '.join([temp, *cargs])});")
+            return temp, STRING
+        rctype = (
+            "void" if ret.kind == "void" else "double" if ret.kind == "real"
+            else "void *" if ret.kind in ("pointer", "external") else "int32_t"
+        )
+        tr.out.externs[name] = f"extern {rctype} {name}();"
+        return f"{name}({', '.join(cargs)})", ret
+    return translate
+
+
+def intrinsic_get_env(tr: Translator, args: list) -> tuple[str, Type]:
+    if len(args) == 1:
+        tr.out.externs["SysGetEnvironmentVariable"] = "/* STRING RESULT */ extern void SysGetEnvironmentVariable(uint8_t *Result, uint8_t *Name);"
+        temp = tr.string_temp()
+        tr.emit_before(f"SysGetEnvironmentVariable({temp}, {tr.string(args[0])});")
+        return temp, STRING
+    cargs = [tr.expr(a, None)[0] for a in args]
+    tr.out.externs["GetEnvironmentVariable"] = "extern int32_t GetEnvironmentVariable();"
+    return f"GetEnvironmentVariable({', '.join(cargs)})", LONGINT
+
+
+def intrinsic_typeinfo(tr: Translator, args: list) -> tuple[str, Type]:
+    if len(args) != 1 or args[0][0] != "name":
+        raise Unsupported("TypeInfo arguments")
+    sym = f"{args[0][1]}_TypeInfo"
+    tr.out.externs[sym] = f"extern uint8_t FAR CDECL {sym}[];"
+    return sym, POINTER
+
+
+def intrinsic_str_conv(tr: Translator, args: list) -> tuple[str, Type]:
+    cargs = [tr.expr(a, None)[0] for a in args]
+    tr.out.externs["SysStr"] = "extern void SysStr();"
+    return f"SysStr({', '.join(cargs)})", Type("void", 0)
+
+
+ZERO_ARG_INTRINSICS = frozenset({
+    "ioresult", "randomize", "halt", "date", "gettickcount",
+    "abort", "now", "pi", "time", "writeln", "getcurrentprocessid", "getcurrentthreadid",
+    "wsagetlasterror", "wsacleanup", "gdiflush", "getforegroundwindow", "couninitialize",
+    "getfocus", "getuserdefaultlangid", "getcurrentprocess", "getacp", "raiselastoserror",
+    "getlasterror", "oleuninitialize", "paramcount", "getprocessheap",
+})
 
 INTRINSICS = {
     "length": intrinsic_length,
@@ -2906,4 +3479,178 @@ INTRINSICS = {
         INTEGER,
         (("val", WORD), ("val", WORD)),
     ),
+    "format": intrinsic_format,
+    "write": lambda tr, a: intrinsic_write(tr, a, False),
+    "writeln": lambda tr, a: intrinsic_write(tr, a, True),
+    "comparetext": intrinsic_win_api(
+        "CompareText",
+        "extern int CompareText(uint8_t *S1, uint8_t *S2);",
+        INTEGER,
+        (("str", STRING), ("str", STRING)),
+    ),
+    "sametext": intrinsic_win_api(
+        "SameText",
+        "extern uint8_t SameText(uint8_t *S1, uint8_t *S2);",
+        BOOLEAN,
+        (("str", STRING), ("str", STRING)),
+    ),
+    "comparemem": intrinsic_win_api(
+        "CompareMem",
+        "extern uint8_t CompareMem(void *P1, void *P2, int Length);",
+        BOOLEAN,
+        (("val", POINTER), ("val", POINTER), ("val", INTEGER)),
+    ),
+    "extractfileext": intrinsic_str_fn("ExtractFileExt"),
+    "changefileext": intrinsic_win_api(
+        "ChangeFileExt",
+        "/* STRING RESULT */ extern void ChangeFileExt(uint8_t *Result, uint8_t *FileName, uint8_t *Ext);",
+        STRING,
+        (("str", STRING), ("str", STRING)),
+    ),
+    "formatdatetime": intrinsic_win_api(
+        "FormatDateTime",
+        "/* STRING RESULT */ extern void FormatDateTime(uint8_t *Result, uint8_t *Fmt, double Dt);",
+        STRING,
+        (("str", STRING), ("val", BUILTINS["double"])),
+    ),
+    "setwindowpos": intrinsic_win_api(
+        "SetWindowPos",
+        "extern uint8_t SetWindowPos(uint16_t Hwnd, uint16_t After, int X, int Y, int CX, int CY, uint16_t Flags);",
+        BOOLEAN,
+        (("val", WORD), ("val", WORD), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", WORD)),
+    ),
+    "queryperformancecounter": intrinsic_win_api(
+        "QueryPerformanceCounter",
+        "extern uint8_t QueryPerformanceCounter(int32_t *Counter);",
+        BOOLEAN,
+        (("ref", LONGINT),),
+    ),
+    "queryperformancefrequency": intrinsic_win_api(
+        "QueryPerformanceFrequency",
+        "extern uint8_t QueryPerformanceFrequency(int32_t *Freq);",
+        BOOLEAN,
+        (("ref", LONGINT),),
+    ),
+    "getobject": intrinsic_win_api(
+        "GetObject",
+        "extern int GetObject(uint16_t Obj, int Count, void *Buf);",
+        INTEGER,
+        (("val", WORD), ("val", INTEGER), ("val", POINTER)),
+    ),
+    "internetclosehandle": intrinsic_win_api(
+        "InternetCloseHandle",
+        "extern uint8_t InternetCloseHandle(void *H);",
+        BOOLEAN,
+        (("val", POINTER),),
+    ),
+    "internetopen": intrinsic_win_api(
+        "InternetOpen",
+        "extern void *InternetOpen(char *Agent, uint32_t AccessType, char *Proxy, char *Bypass, uint32_t Flags);",
+        POINTER,
+        (("val", BUILTINS["pchar"]), ("val", LONGINT), ("val", BUILTINS["pchar"]), ("val", BUILTINS["pchar"]), ("val", LONGINT)),
+    ),
+    "internetopenurl": intrinsic_win_api(
+        "InternetOpenUrl",
+        "extern void *InternetOpenUrl(void *Inet, char *Url, char *Headers, uint32_t HLen, uint32_t Flags, uint32_t Ctx);",
+        POINTER,
+        (("val", POINTER), ("val", BUILTINS["pchar"]), ("val", BUILTINS["pchar"]), ("val", LONGINT), ("val", LONGINT), ("val", LONGINT)),
+    ),
+    "internetreadfile": intrinsic_win_api(
+        "InternetReadFile",
+        "extern uint8_t InternetReadFile(void *File, void *Buf, uint32_t ToRead, uint32_t *Read);",
+        BOOLEAN,
+        (("val", POINTER), ("val", POINTER), ("val", LONGINT), ("ref", LONGINT)),
+    ),
+    "httpqueryinfo": intrinsic_win_api(
+        "HttpQueryInfo",
+        "extern uint8_t HttpQueryInfo(void *Req, uint32_t Level, void *Buf, uint32_t *Len, uint32_t *Idx);",
+        BOOLEAN,
+        (("val", POINTER), ("val", LONGINT), ("val", POINTER), ("ref", LONGINT), ("ref", LONGINT)),
+    ),
+    # Additional SysUtils, RTL, Math, Win32, GDI, Shell, and WinSock APIs
+    "getenvironmentvariable": intrinsic_get_env,
+    "str": intrinsic_str_conv,
+    "typeinfo": intrinsic_typeinfo,
+    **{n.lower(): intrinsic_str_fn(n) for n in (
+        "ExpandFileName", "ExtractFileDrive", "AnsiLowerCase", "AnsiUpperCase",
+        "TrimLeft", "TrimRight", "StrPas", "ExcludeTrailingPathDelimiter", "UTF8Decode",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, STRING, string_result=True) for n in (
+        "StringOfChar", "StringReplace", "LoadStr", "FmtLoadStr", "SysErrorMessage", "IntToHex", "ParamStr",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, Type("void", 0)) for n in (
+        "Abort", "SetString", "UniqueString", "Finalize", "Initialize", "ReallocMem", "Truncate",
+        "RaiseLastOSError", "OutputDebugString", "DragAcceptFiles", "DragFinish", "GdiFlush",
+        "FD_ZERO", "FD_SET", "FD_CLR", "CoUninitialize", "OleUninitialize", "DeallocateHWnd",
+        "RegisterIntegerConsts",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, BOOLEAN) for n in (
+        "IsRectEmpty", "EqualRect", "UnionRect", "CopyFile", "MoveFile", "MoveFileEx", "RenameFile", "RemoveDir",
+        "GetDiskFreeSpaceEx", "SetViewportOrgEx", "ReleaseCapture", "PlayMetaFile", "VirtualProtect",
+        "WritePrivateProfileString", "TranslateMessage",
+        "SetEvent", "ResetEvent", "TerminateProcess", "GetExitCodeProcess", "SetFileAttributes",
+        "SetEnvironmentVariable", "HeapFree", "FreeResource", "PeekMessage",
+        "ClientToScreen", "ScreenToClient",
+        "InvalidateRect", "SetForegroundWindow", "IsIconic", "IsWindow",
+        "IsWindowVisible", "ShowWindow", "ShowOwnedPopups", "FlashWindow", "UpdateWindow",
+        "MoveToEx", "LineTo", "GetCurrentPositionEx", "UnrealizeObject",
+        "DeleteMetaFile", "DestroyIcon", "DrawIcon", "RestoreDC",
+        "FillRect", "FrameRect", "Ellipse", "Polyline", "PatBlt",
+        "SetViewportExtEx", "SetWindowExtEx", "GetViewportOrgEx", "SetBrushOrgEx",
+        "GetTextMetrics", "SetHandleInformation",
+        "AdjustWindowRectEx", "InternetSetOption", "TrackMouseEvent",
+        "ReadFile", "WriteFile", "Win32Check", "SystemParametersInfo",
+        "GetCharABCWidthsW", "GetTextExtentPoint", "GetTextExtentPoint32",
+        "GetTextExtentPoint32W", "ExtTextOut", "ExtTextOutW", "GetGlyphIndicesW",
+        "GetMonitorInfo", "FD_ISSET", "FreeLibrary", "VirtualFree", "UnlockResource",
+        "CreateProcessW", "EndPaint",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, BUILTINS["double"]) for n in (
+        "Now", "Time", "Pi", "ArcTan", "Ln", "Exp", "Frac", "Int",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, BUILTINS["pchar"]) for n in (
+        "StrPLCopy", "StrCopy", "inet_ntoa",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, POINTER) for n in (
+        "AllocMem", "GetProcAddress", "LockResource", "VirtualAlloc",
+        "gethostbyname", "GlobalLock",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, BUILTINS["tpoint"]) for n in (
+        "Point", "SmallPointToPoint",
+    )},
+    **{n.lower(): intrinsic_ext_api(n, LONGINT) for n in (
+        "CompareStr", "StrLComp", "StrIComp", "StrLen", "StrToIntDef", "StrToInt64Def", "LastDelimiter",
+        "FileAge", "Max", "Min", "GetRValue", "GetGValue", "GetBValue", "RGB", "ParamCount",
+        "HiWord", "LoWord", "MakeLong", "MakeLParam", "MakeWParam",
+        "GetLastError", "SetErrorMode", "GetProcessHeap",
+        "GetTempPath", "GetTempFileName", "GetCurrentProcessId", "GetCurrentThreadId",
+        "GetCurrentProcess", "GetModuleHandle", "GetDriveType", "GetUserDefaultLangID",
+        "GetStdHandle", "GetACP", "GetPrivateProfileInt", "GetPrivateProfileString", "OleInitialize", "ShellExecute",
+        "GetWindowsDirectory", "GetSystemDirectory",
+        "GetFileAttributes", "CreateFile", "GetFileSize", "SetFilePointer",
+        "CreateEvent", "CreateProcess", "WaitForMultipleObjects",
+        "GlobalAlloc", "GlobalFree", "GlobalUnlock", "GlobalSize",
+        "LoadLibrary", "FindResource", "LoadResource", "SizeofResource",
+        "InterlockedIncrement", "InterlockedDecrement", "InterlockedExchange",
+        "MultiByteToWideChar", "WideCharToMultiByte", "CoInitialize",
+        "SetTextColor", "GetTextColor", "SetBkColor", "GetBkColor", "SetBkMode", "GetBkMode",
+        "SetTextAlign", "BeginPaint", "GetFocus", "GetStockObject",
+        "SaveDC", "SetMapMode", "GetMapMode", "GetDeviceCaps", "GetSysColor",
+        "CreateSolidBrush", "CreateBrushIndirect", "CreatePen", "CreatePenIndirect",
+        "CreateFont", "CreateFontIndirect",
+        "CreateBitmap", "CreateCompatibleBitmap", "CreateDIBitmap", "CreateDIBSection", "CreateIcon", "LoadIcon",
+        "GetBitmapBits", "GetDIBits", "CreatePalette",
+        "SelectPalette", "RealizePalette", "CopyMetaFile", "SetMetaFileBitsBetter",
+        "GetMetaFileBits", "DrawText", "SetROP2",
+        "GetKeyState", "GetAsyncKeyState", "WindowFromPoint", "GetForegroundWindow", "GetParent",
+        "SetCapture", "ResumeThread",
+        "SendMessageW", "DefWindowProc", "DispatchMessage", "SetWindowLong", "GetWindowLong",
+        "GetWindowThreadProcessId", "CreateWindow", "CreateWindowEx", "DestroyWindow", "AllocateHWnd",
+        "MonitorFromRect", "MonitorFromWindow", "DragQueryFile", "AddFontMemResourceEx",
+        "WSAStartup", "WSACleanup", "WSAGetLastError", "WSAAsyncSelect", "socket", "closesocket", "shutdown",
+        "bind", "listen", "accept", "connect", "send", "recv", "sendto", "recvfrom",
+        "select", "setsockopt", "getsockopt", "ioctlsocket", "htons", "htonl",
+        "ntohs", "ntohl", "inet_addr", "gethostname", "SHBrowseForFolder",
+        "SHGetPathFromIDList", "CoTaskMemFree", "timeBeginPeriod", "timeEndPeriod",
+    )},
 }
