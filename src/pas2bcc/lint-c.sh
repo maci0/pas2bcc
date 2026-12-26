@@ -1,15 +1,8 @@
 #!/bin/sh
-# Style and lint gate for C sources; exit 1 on any finding.
+# C lint gate (exit 1 on findings): clang-format (<c_root>/.clang-format), cppcheck (<c_root>/cppcheck.supp), gcc syntax check.
 # Usage: lint-c.sh [PROJECT_ROOT]
-#   clang-format: <c_root>/.clang-format
-#   cppcheck: findings required for byte matching live in <c_root>/cppcheck.supp
-#   gcc: compiles every unit as plain C under each define configuration
-#
-# Optional env vars:
-#   PAS2BCC_ROOT       project root (fallback: arg 1, or walk up for pas2bcc.toml / rebrew-project.toml)
-#   PAS2BCC_C_ROOT     C source root (default: <root>/src/c)
-#   PAS2BCC_C_SUBDIRS  space-separated subdirs under c_root (default: "game render ui")
-#   PAS2BCC_C_DEFINES  newline-separated gcc -D configurations
+# Env: PAS2BCC_ROOT (default: arg 1 or walk up for pas2bcc.toml/rebrew-project.toml),
+#      PAS2BCC_C_ROOT (<root>/src/c), PAS2BCC_C_SUBDIRS ("game render ui"), PAS2BCC_C_DEFINES (newline-separated -D sets).
 set -eu
 if [ "${1:-}" != "" ]; then
     root=$1

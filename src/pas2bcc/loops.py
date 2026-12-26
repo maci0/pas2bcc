@@ -1,13 +1,9 @@
-"""Counted C loops, spelled out for Borland.
+"""Lower counted C `for` loops to Delphi's guard-once / bottom-test shape:
 
-Pascal's `for I := A to E do S` stores A, tests it once unless A and E are constants, and leaves after the pass with
-I = E, before the step. `for (I = A; I <= E; I++) { S }` in src/c means that loop. Borland would compile it as a `while`
-that tests I at every pass, so c_build.py hands it the loop Delphi compiles:
+    for (I = A;; I++) { S if (I == E) break; }                      # A, E constants
+    { I = A; if (I <= E) for (;; I++) { S if (I == E) break; } }    # otherwise
 
-    for (I = A;; I++) { S if (I == E) break; }                          A and E constants
-    { I = A; if (I <= E) for (;; I++) { S if (I == E) break; } }        otherwise
-
-`I--` with `>=` counts down; a test with more terms makes an ordinary loop. E is read at every pass, so src/c puts Pascal's once-evaluated end in a variable.
+`I--` with `>=` counts down; compound conditions stay unchanged. `E` is re-read each pass (store once-evaluated ends in a local).
 """
 from __future__ import annotations
 

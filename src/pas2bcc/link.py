@@ -1,9 +1,7 @@
-"""Splice C object routines into an NE EXE's same-size `assembler` fillers, resolving fixups via `callees.py`'s `build/c/symbols.txt` or local publics:
-- 2-byte data offset -> DS offset + code displacement;
-- near call -> target displacement;
-- internal far call -> target offset, selector word threaded into target segment's chain;
-- import far call -> offset word threaded into import record's chain, selector 0.
-Rebuilds chains in address order (dropping filler sites from `c_build.fill_unit`); missing DCC relocation records fail.
+"""Link compiled C routines into same-size NE fillers using `symbols.txt` and local publics.
+
+Resolves DS offsets (+disp), near calls, internal far calls (selector chained), and import far calls (offset
+chained, selector 0). Rebuilds chains in address order (dropping filler sites); missing DCC records fail.
 """
 
 from __future__ import annotations

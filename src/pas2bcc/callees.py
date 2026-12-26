@@ -1,6 +1,7 @@
-"""Verify every C object call, data reference and `case` jump table targets the original EXE's exact destination (catches mismatches `--check` masks in spliced routines).
+"""Verify C object calls, data refs, and `case` jump tables match the original EXE's exact destinations.
 
-Compares compiled SPLICE objects (`pas2bcc-build --check` -> `<work>/*-s.obj`) against original NE relocations (imports included), near displacements, 2-byte DS offsets (minus C displacement), and defined C routine ADDRESSes, requiring one target per name.
+Compares SPLICE objects (`<work>/*-s.obj`) against NE relocations (incl. imports), near displacements,
+2-byte DS offsets (minus C displacement), and defined C ADDRESSes, requiring one target per name.
 
     pas2bcc-build --check
     pas2bcc-callees [--root DIR] [--original EXE] [--work DIR] [--symbols FILE]

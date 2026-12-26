@@ -1,9 +1,6 @@
-"""Local variables, laid out for Borland as Delphi lays them out.
+"""Pack locals into one struct `L` to match Delphi's BP-relative declaration order (>1 byte even-aligned):
 
-Delphi gives a routine's variables their places from BP down in the order of their declarations, each larger than a byte at
-an even offset. Borland orders them its own way, so c_build.py puts them in one struct, whose first field is the lowest:
-
-    int A; uint8_t B; TPoint C;  ... A = B;     ->     struct { TPoint C; uint8_t Pad1; uint8_t B; int A; } L;  ... L.A = L.B;
+    int A; uint8_t B; TPoint C; ... A = B;  ->  struct { TPoint C; uint8_t Pad1; uint8_t B; int A; } L; ... L.A = L.B;
 """
 from __future__ import annotations
 
@@ -25,8 +22,7 @@ STATEMENTS = ("return", "goto", "else", "do", "case", "default", "break", "conti
 
 
 def fields(blank: str, k: int, end: int, odd_types: frozenset[str] = BYTES) -> tuple[list[tuple[str, list[tuple[str, str, bool]]]], int]:
-    """The declarations from k on, each as its type and its variables (declarator, name, whether it takes an odd number of
-    bytes), and where they end."""
+    """Parse local declarations from `k`: `([(type, [(decl, name, odd_size)])], end_offset)`."""
     out: list[tuple[str, list[tuple[str, str, bool]]]] = []
     while True:
         start = k + len(blank[k:end]) - len(blank[k:end].lstrip())

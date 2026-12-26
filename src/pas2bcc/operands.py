@@ -1,15 +1,8 @@
-"""Operands of arithmetic, spelled out for Borland as Delphi evaluates them.
+"""Evaluate computed right operands before left operands to match Delphi:
 
-Delphi needs a right operand in memory or as a constant. One it must compute comes first and waits in a register that
-the left operand leaves free:
-
-    A + Slots[I].X   ->   RIGHT_FIRST(_DX, A, +, Slots[I].X)
-
-With 32 bits, or where the left operand calls a routine or leaves no register, it waits on the stack. The operator is
-then a pseudo-routine of rtl.h that takes the right operand first:
-
-    Total + F(X)       ->   LONG_SUM(F(X), Total)
-    F(X) + Slots[I].X  ->   WORD_SUM(Slots[I].X, F(X))
+    A + Slots[I].X      ->  RIGHT_FIRST(_DX, A, +, Slots[I].X)   # waits in free reg
+    Total + F(X)        ->  LONG_SUM(F(X), Total)                # 32-bit / call / no free reg: rtl.h stack helper
+    F(X) + Slots[I].X   ->  WORD_SUM(Slots[I].X, F(X))
 """
 from __future__ import annotations
 
@@ -112,7 +105,7 @@ class Operands:
         return f"{lead}{word}RIGHT_FIRST({register}, {left[len(lead):].rstrip(' ')}, {m[1]}, {right[:len(right) - len(tail)].lstrip(' ')}){tail}"
 
     def loaded(self, left: str, right: str, at: int) -> str | None:
-        """The register that a variable is loaded into first when it is compared with a field behind a pointer; Borland compares the other way round."""
+        """Register to preload a variable into before comparing with a pointer-dereferenced field."""
         cell = re.sub(r"^\(u?int\d*(?:_t)?\)", "", bare(self.types.expanded(right, at)))
         if "->" not in cell and "[" not in cell or re.search(r"[(\[][^()\[]* [-+*/%&|<>]+ |\w\(", cell) or OPERATOR.search(outer(cell)):
             return None

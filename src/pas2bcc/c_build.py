@@ -3,13 +3,10 @@
     pas2bcc-build [--target main|english]
     pas2bcc-build --check [--show] [--edition english] [UNIT ...]
 
-Each `<c_root>/<area>/<name>.c` names its Pascal unit on line 1 (`/* ANIM.PAS: ... */`, `sources.py`) and
-covers a suffix of `<pas_root>/<UNIT>.PAS` in ascending `/* ADDRESS: MAIN 0x........ */` order (including
-nested routines), since Delphi appends `{$L}` code at segment end; non-suffixes fail before building.
-
-Pipeline per unit: Borland C++ 3.1 `-S`, `asmopt.py`, Open Watcom `wasm` (iterated with `reach.py`),
-`delphify.py`. Stages in `<stage_dir>`, swaps Pascal bodies to `external` + `{$L}`, builds via
-`build_script`, and verifies the output SHA-256 against `status_file` (exit 1 on mismatch/refusal).
+Each `<c_root>/<area>/<name>.c` declares its unit on line 1 (`/* ANIM.PAS: ... */`) and covers an ascending
+`/* ADDRESS: MAIN 0x........ */` suffix of `<pas_root>/<UNIT>.PAS` (incl. nested routines; non-suffixes fail).
+Pipeline per unit: Borland C++ `-S` -> `asmopt.py` -> `wasm` (iterated with `reach.py`) -> `delphify.py`.
+Stages in `<stage_dir>`, swaps bodies to `external` + `{$L}`, runs `build_script`, and verifies SHA-256 against `status_file`.
 """
 
 from __future__ import annotations

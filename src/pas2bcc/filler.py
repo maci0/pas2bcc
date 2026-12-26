@@ -109,11 +109,10 @@ def is_statement(entry: str) -> bool:
 
 def fill_unit(text: str, fills: dict[int, int], calls: dict[int, list[tuple[str, int]]],
               literals: dict[int, list[str]]) -> str:
-    """Give each top-level routine in `fills` a German-only `assembler` filler of `fills[address]` bytes.
+    """Replace top-level routines in `fills` with `fills[address]`-byte German-only fillers (`link.py` overwrites).
 
-    Prepends `calls[address]` (BASM/Pascal, code size) in C order so smart linking keeps referenced
-    routines/types/relocs (dropped by `link.py`). Routines with Pascal statements or code-segment string
-    literals (`literals[address]`) use a Pascal body with dead `KeepLiteral` calls.
+    Prepends `calls[address]` so smart linking keeps referenced targets/relocs; routines with Pascal statements
+    or `literals[address]` use a Pascal body with dead `KeepLiteral` calls.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
     out, cursor, done = [], 0, set()
@@ -162,10 +161,7 @@ def fill_unit(text: str, fills: dict[int, int], calls: dict[int, list[tuple[str,
 
 
 def flatten(source: Path, seen: set[str] | None = None, *, c_root: Path = C_ROOT, c_include: Path = C_INCLUDE) -> str:
-    """`source` with each `#include "x.h"` from `c_root`/`c_include` inlined once.
-
-    The compiler gets one file, and `asmopt.py` reads the declarations it needs from that same file.
-    """
+    """Inline each `#include "x.h"` from `c_root`/`c_include` once for Borland C++ and `asmopt.py`."""
     seen = set() if seen is None else seen
 
     def inline(m: re.Match[str]) -> str:

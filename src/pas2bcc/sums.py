@@ -1,9 +1,7 @@
-"""Sums in the order the source gives, for Borland, which would gather their constants.
+"""Wrap sums with `UNFOLDED` so Borland adds left-to-right instead of folding constants or keeping `%` in DX:
 
-Delphi adds term by term. Borland adds the constants of a sum last, as one, and leaves a remainder in DX:
-
-    A - 1 + B   ->   UNFOLDED(A - 1) + B
-    A % 8 + 3   ->   UNFOLDED(A % 8) + 3
+    A - 1 + B  ->  UNFOLDED(A - 1) + B
+    A % 8 + 3  ->  UNFOLDED(A % 8) + 3
 """
 from __future__ import annotations
 

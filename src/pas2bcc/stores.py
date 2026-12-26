@@ -1,12 +1,9 @@
-"""Stores to table cells, spelled out for Borland as Delphi compiles them.
+"""Precompute non-constant RHS before indexed cell stores (matching Delphi register order: AX/DX/CX per varying subscript):
 
-Delphi computes the value first and holds it in the first register that the address leaves free. A subscript that
-varies needs AX, a second one DX, a third one CX:
+    Slots[I].Kind = F(X);  ->  _DL = F(X); Slots[I].Kind = _DL;
+    Map[X][Y] = F(X);      ->  _CL = F(X); Map[X][Y] = _CL;
 
-    Slots[I].Kind = F(X);   ->   _DL = F(X); Slots[I].Kind = _DL;
-    Map[X][Y] = F(X);       ->   _CL = F(X); Map[X][Y] = _CL;
-
-A 32-bit value waits on the stack, for LONG_STORE of rtl.h. A constant goes to the cell directly, in both compilers.
+32-bit RHS uses `rtl.h`'s `LONG_STORE` on stack; constants store directly.
 """
 from __future__ import annotations
 

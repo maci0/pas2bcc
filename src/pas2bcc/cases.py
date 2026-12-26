@@ -1,13 +1,10 @@
-"""`switch` statements, spelled out for Borland as Delphi compiles `case`.
+"""Lower C `switch` statements to Delphi `case` compare chains on AL/AX:
 
-Delphi loads the selector into AL or AX once and compares it with each label in turn:
+    switch (E) { case 1: case 2: S break; default: T }  ->  { _AX = E; if (_AX == 1 || _AX == 2) { S } else { T } }
 
-    switch (E) { case 1: case 2: S break; default: T }   ->   { _AX = E; if (_AX == 1 || _AX == 2) { S } else { T } }
-
-From five labels on that fill at least half of their range, Delphi jumps through a table, as Borland does. Those stay,
-as do a `switch` where an arm falls through or leaves from its middle, one where `default` is not last, and a lone label
-that is 0 or has nothing to do. The width of the selector's type decides the register; a cast settles an unclear one.
-A label may be a range, `case 'A' ... 'Z':`, compared as signed where the selector's type is; Delphi uses no table then.
+Kept as `switch` when >=5 labels fill >=half their range (table dispatch), an arm falls through or exits
+mid-arm, `default` is not last, or a single label is 0/empty. Selector type sets register width (cast if unclear);
+range labels (`case 'A' ... 'Z':`) never use a table and respect selector signedness.
 """
 from __future__ import annotations
 
@@ -253,7 +250,7 @@ class Types:
         return dict(zip(names, (inside[a:b].strip() for a, b in zip([0, *(k + 1 for k in cuts)], [*cuts, len(inside)])))), close + 1
 
     def place(self, at: int) -> int:
-        """at itself, or for a place in a macro the first one in a routine that uses it: that is where names have their types."""
+        """`at` itself, or for a macro body, its first call site in a routine (where types resolve)."""
         k = bisect_left(self.macros, at, key=lambda macro: macro[0]) - 1
         if k < 0 or at >= self.macros[k][0] + self.macros[k][3][1]:
             return at

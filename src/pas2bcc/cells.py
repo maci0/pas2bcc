@@ -1,15 +1,12 @@
-"""Cells of tables, spelled out for Borland as Delphi addresses them.
+"""Lower 2D/3D table indexing so column offset is computed before row (matching Delphi):
 
-Delphi evaluates the column first and keeps its offset in a register while it computes the row's:
+    Map[X][P->Y]       ->  MAP_CELL(Map, X, P->Y)
+    Grid[Row][Column]  ->  FAR_CELL(uint16_t, Grid, Row, Column, _DX)
+    Steps[P][Row][C]   ->  FAR_CELL3(int, Steps, P, Row, C)
+    Near[Row][C - 53]  ->  NEAR_CELL(int, Near, Row, C, 53)
 
-    Map[X][P->Y]       ->   MAP_CELL(Map, X, P->Y)
-    Grid[Row][Column]  ->   FAR_CELL(uint16_t, Grid, Row, Column, _DX)
-    Steps[P][Row][C]   ->   FAR_CELL3(int, Steps, P, Row, C)
-    Near[Row][C - 53]  ->   NEAR_CELL(int, Near, Row, C, 53)
-
-The first three are tables behind a pointer, or arrays in a record behind one. The last is a table in the data segment;
-where DI alone takes its row, it stays. A constant column needs no such help, nor does the address of a cell. In a map
-of bytes a row that divides needs DX itself; Borland then orders the two as Delphi does.
+First three are pointer/record-pointer tables; last is DS-based (kept if DI alone indexes row). Skipped for
+constant columns, address-of expressions, or byte-map rows whose division needs DX.
 """
 from __future__ import annotations
 

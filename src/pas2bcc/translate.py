@@ -1,10 +1,7 @@
-"""Translate one parsed Pascal routine into the C dialect of src/c (see c_build.py and asmopt.py): fixed-width
-types, far pascal routines and far pointers left implicit (`-ml -p`), `NEAR` for near routines and data.
+"""Translate a parsed Pascal routine into Borland C89 (`-ml -p` implicit far pascal/far pointers; `NEAR` for near).
 
-The C follows Delphi 1's code shapes where Borland C++ would choose differently: `for` loops as Delphi's
-guard, store and bottom test; `case` as a compare chain on AL/AX; a function result in a `Result` local.
-Anything outside the supported subset raises Unsupported with the construct's name, so a caller can
-count what blocks each routine.
+Emits Delphi 1 shapes (`for` guard/bottom-test, `case` chains, `Result` local); raises `Unsupported` for
+unhandled constructs so callers can tally blockers.
 """
 
 from __future__ import annotations
@@ -51,8 +48,7 @@ def scalar(t: Type) -> str:
 class Translator:
     def __init__(self, program: Program, unit: str, routine: Routine, out: Output, far_of,
                  choices: tuple[int, ...] = (), literal=None) -> None:
-        """choices: the spelling picked at each decision point, in order (0 where absent); see choose.
-        literal: a string constant's text -> its offset in the original's code segment, or None."""
+        """`choices`: option index per decision point (default 0); `literal`: string text -> CS offset or None."""
         self.p, self.unit, self.routine, self.out = program, unit, routine, out
         self.choices, self.points = choices, []
         self.far_of = far_of  # Symbol of a routine -> True when far
@@ -70,8 +66,7 @@ class Translator:
         self.temps = 0  # compiler temporaries, each declared in the block that needs it: Delphi reuses the slots
 
     def choose(self, options: int, kind: str) -> int:
-        """A decision point with options equivalent C spellings: the caller's choice, 0 by default.
-        self.points lists each point's option count and kind, so a search can enumerate choice vectors."""
+        """Record a decision point `(options, kind)` in `self.points` and return the selected index (default 0)."""
         k = len(self.points)
         self.points.append((options, kind))
         return min(self.choices[k], options - 1) if k < len(self.choices) else 0
@@ -112,8 +107,7 @@ class Translator:
         raise Unsupported(what)
 
     def struct(self, t: Type) -> str:
-        """The C struct name of record or class t, defining it in self.out first; a second type with the
-        same Pascal name (another unit's) gets a numbered name."""
+        """Return (and define in `self.out`) the C struct name for `t`, numbering cross-unit collisions."""
         if not t.name:
             raise Unsupported("anonymous record")
         self.out.types.append(t)  # keeps id(t) unique
@@ -152,8 +146,7 @@ class Translator:
         return name
 
     def define_variant(self, t: Type, name: str, fields: list) -> str:
-        """A variant record: one union `v` of per-field views, each padded to its field's offset (C89 has no
-        anonymous members); a field reads as `X.v.F.F`."""
+        """Define variant record as union `v` of offset-padded per-field structs (C89; accessed as `X.v.F.F`)."""
         if t.kind != "record":
             raise Unsupported("variant record")
         views = []
@@ -776,9 +769,7 @@ class Translator:
         return e[0] != "name" or t.size == 1 and not bytes_compared or self.lookup(e[1]).kind == "routine"
 
     def right_first(self, left: str, op: str, right: str, lt: Type, rt: Type) -> str:
-        """`left op right` with the right operand evaluated first and kept in the first register the left operand
-        leaves free: DX, CX, then SI (Delphi's BX, see asmopt.py); CX for a divisor. Where the left operand needs them
-        all, it goes first, into CX."""
+        """Emit `left op right` evaluating `right` first into first free reg (DX/CX/SI; CX for divisor; left->CX if none free)."""
         def busy(text: str) -> set[str]:
             used = {r for r in ("DX", "CX", "SI") if re.search(rf"_{r[0]}[XLHI]\b", text)}
             used |= {"DX", "CX"} if "/" in text or "%" in text else {"DX"} if " * " in text else set()

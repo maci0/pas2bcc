@@ -1,12 +1,9 @@
-"""Translate Pascal routines that have no C yet, compile them, and keep the ones that match byte for byte.
+"""Translate unconverted Pascal routines to C, compile via c_build, and report byte-identical matches.
 
     pas2bcc-convert [UNIT ...] [--show NAME]
 
-For every addressed routine in the Pascal source tree outside the existing C sources, translate.py writes C;
-each unit's translations are compiled in one file through the c_build.py pipeline (Borland C++, asmopt, wasm,
-delphify) with SPLICE defined, and each routine's code is compared with the original EXE: the same bytes
-outside relocated positions, up to the return. Prints one line per routine: EXACT, diff, or the construct that
-blocked translation.
+Compiles each unit's translations with SPLICE defined and compares code bytes (outside relocations, up to ret)
+against the reference EXE. Prints EXACT, diff, or blocking construct per routine.
 """
 
 from __future__ import annotations
@@ -43,8 +40,7 @@ MAX_VARIANTS = 64  # choice vectors tried per routine: all of them up to this ma
 
 
 def choice_vectors(points: list[tuple[int, str]]) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
-    """Choice vectors over decision points (option count, kind): every combination that spells a kind alike throughout,
-    then all the others when they fit MAX_VARIANTS, else all-zero with one point changed."""
+    """Choice vectors over `(count, kind)` points: uniform-per-kind combinations first, then all others (if <= MAX_VARIANTS) or single-point mutations."""
     kinds: dict[str, int] = {}
     for n, kind in points:
         kinds[kind] = max(n, kinds.get(kind, 0))  # a point with fewer options takes its last one (see choose)

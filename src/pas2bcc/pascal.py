@@ -1,7 +1,6 @@
-"""Delphi 1 Pascal lexer and parser: a unit's text -> a syntax tree of plain tuples and dataclasses.
+"""Delphi 1 Pascal lexer and parser: unit text -> tuple/dataclass AST.
 
-Conditional compilation is applied while lexing ({$IFDEF}/{$IFNDEF}/{$ELSE}/{$ENDIF} against a set of
-defines), so the tree is one edition. Inline `asm` blocks are kept as their raw text.
+Applies {$IFDEF}/{$IFNDEF}/{$ELSE}/{$ENDIF} while lexing (single edition); inline `asm` blocks stay raw text.
 """
 
 from __future__ import annotations

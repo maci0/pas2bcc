@@ -1,10 +1,8 @@
-"""The C routines of the English edition against that edition's Pascal build.
+"""Match C routines against another edition's NE binary and MAP file.
 
-`/* ADDRESS: */` comments give places in the German original only. In the English edition a routine is found by its bytes:
-those of a unit in the order of the C file, inside the unit's part of the MAP file, or else anywhere in the units.
-Relocated bytes and far call targets are left out on both sides, as in `c_build.py --check`. A string or `Single` in the
-code segment, whose offset differs per edition, is compared by its value. `name_conflicts` then requires that each name
-the C calls or reads stands for one address there, and a routine's name for its own code.
+`/* ADDRESS: */` targets the primary edition only. Routines are located by masked code bytes (relocs and far
+calls masked; CS strings and `Single` constants matched by CRC32) in C order within their MAP unit, or across
+units if moved. `name_conflicts` requires each referenced name to resolve to one target and own code.
 """
 from __future__ import annotations
 
@@ -50,8 +48,7 @@ def quoted(text: str) -> str:
 
 
 def place_texts(text: str, segment: bytes) -> str:
-    """text with each CODE_TEXT("...") of a German routine as the CODE_LITERAL of its offset in the original's segment. Delphi
-    puts the strings of a routine right before its code, each once. One that is not found stays."""
+    """Replace `CODE_TEXT("...")` with `CODE_LITERAL(offset)` from `segment` preceding each routine (unresolved stay)."""
     addresses = [(m.start(), int(m[1], 16) & 0xFFFF) for m in C_ADDRESS.finditer(text)]
     starts = sorted(at for _, at in addresses)
     used: dict[int, dict[bytes, int | None]] = {}
@@ -160,8 +157,7 @@ def compare(exe: Path, map_file: Path, objects: dict[str, tuple[Path, bytes]]) -
 
 
 def conflicting(targets: Iterable[tuple[int, int, int]], own: tuple[int, int, int] | None, size: int, raw: dict[int, bytes]) -> bool:
-    """Whether a name stands for several addresses, or for other code than the `size` bytes at its routine's `own`. An empty
-    routine may be found at another empty one, and the file leaves out the zeros a segment ends with."""
+    """True if `targets` has multiple addresses or disagrees with `size` bytes at `own` (zero-padded at segment end)."""
     def code_at(target: tuple[int, int, int]) -> bytes | None:
         kind, segment, offset = target
         return raw[segment][offset:offset + size].ljust(size, b"\0") if kind == 0 else None
@@ -171,9 +167,7 @@ def conflicting(targets: Iterable[tuple[int, int, int]], own: tuple[int, int, in
 
 
 def name_conflicts(exe: Path, objects: dict[str, tuple[Path, bytes]], found: dict[str, list[tuple[str, Span | None]]]) -> tuple[int, list[str]]:
-    """How many names the C uses, and a line for each that stands for several addresses or for other code than its
-    routine's. An address is (kind, a, b): 0 a routine's segment and offset, 1 and 2 an import's module and ordinal or name,
-    3 an offset in the data segment."""
+    """Return `(used_count, conflict_lines)` for names with multiple targets or code mismatch. Target: `(kind, a, b)` (0=seg:off, 1/2=import, 3=DS off)."""
     image = load_ne_image(exe)
     raw: dict[int, bytes] = {}
     pointers: dict[tuple[int, int], tuple[int, int, int]] = {}  # (segment, place of a far pointer) -> what it names

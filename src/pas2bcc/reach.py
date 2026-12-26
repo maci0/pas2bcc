@@ -1,8 +1,8 @@
-"""Delphi's reach for short forward jumps, applied to an assembled object.
+"""Widen forward short jumps in `wasm` output to match Delphi's reach limits.
 
-Delphi decides with the jump still at its long size: a conditional jump (5 bytes long) stays short up to
-JCC_REACH bytes forward, a `jmp` (3 bytes) up to JMP_REACH; `wasm` uses the full 127. No jump in HOLIDAY.EXE
-contradicts it. Backward jumps use the full range in both."""
+Delphi checks reach at long size: conditional (5B) stays short <= `JCC_REACH`, `jmp` (3B) <= `JMP_REACH`
+(`wasm` uses 127). Backward jumps use full range in both.
+"""
 
 import re
 
@@ -20,8 +20,7 @@ def _jumps(code: bytes) -> list[capstone.CsInsn]:
 
 
 def widen(asm: str, routines: dict[str, bytes]) -> str | None:
-    """asm with each forward jump that wasm shortened beyond Delphi's reach written long, None when there is none.
-    routines: each procedure's assembled code by name."""
+    """Return `asm` with over-reach short forward jumps widened (by `routines` code map), or None if unchanged."""
     out: list[str] = []
     changed, labels = 0, asm.count("\n@over@")  # those of an earlier round
     jumps: list[capstone.CsInsn] = []

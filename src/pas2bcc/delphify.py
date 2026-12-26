@@ -1,14 +1,13 @@
-"""Length-preserving Borland C++ 3.1 OMF object rewriter toward Delphi 1 encodings (LEDATA bytes + checksums only; jumps/FIXUPPs stay valid).
+"""Length-preserving Borland C++ 3.1 OMF object rewriter toward Delphi 1 encodings (LEDATA + checksums only).
 
     delphify.py IN.OBJ OUT.OBJ
 
 Rewrites:
-- BX -> DI if DI/BL/BH unused, BX is ModRM reg or sole base `[bx+d]`, and no `jmp word ptr cs:[bx+table]` (`case` table keeps BX). Requires `-r-` globally (Delphi treats DI as scratch; Borland preserves it).
-- `mov bp, sp` 8B EC -> 89 E5; `pop bp` before return -> `leave` (local-free `push bp; mov bp, sp` frame).
-- Same-register `or`/`and`/`sub`/`xor` (`or al, al`) -> opposite direction bit.
-- `mov bx, ax` 8B D8 -> 89 C3 (Delphi `case` dispatch; other reg moves keep 8B).
+- BX -> DI when DI/BL/BH unused, BX is ModRM reg or sole base `[bx+d]`, and no `jmp word ptr cs:[bx+table]` (requires `-r-`).
+- `mov bp, sp` 8B EC -> 89 E5; `pop bp` before ret -> `leave` (local-free frame).
+- Same-reg `or`/`and`/`sub`/`xor` -> opposite direction bit; `mov bx, ax` 8B D8 -> 89 C3 before `shl`.
 - `add`/`and`/`sub`/`cmp ax, imm8` (83 /0 /4 /5 /7) -> accumulator imm16 (05/25/2D/3D).
-- `mov ah, 0` -> `xor ah, ah` when flags are overwritten before any read, jump or label.
+- `mov ah, 0` -> `xor ah, ah` when flags are dead before any read, jump, or label.
 """
 
 import argparse

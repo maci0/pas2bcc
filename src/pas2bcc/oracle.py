@@ -1,20 +1,14 @@
-"""Answer questions about names the Pascal tree does not declare (VCL, WinTypes) by compiling probes.
+"""Query undeclared VCL/WinTypes symbols by compiling Delphi 1 DCC probes (cached in JSON).
 
-Each question becomes one routine of a probe program built by the same Delphi 1 DCC; its machine code is
-the answer. Answers are cached in a JSON file, keyed by the question.
-
-Questions:
-  ("instance", Class)       -> instance size: the offset DCC gives a Byte field added in a subclass
-  ("const", Name)           -> integer value of a constant
+Questions (rejected -> None):
+  ("instance", Class)       -> subclass Byte field offset (instance size)
+  ("const", Name)           -> LongInt constant value
   ("size", Type)            -> SizeOf(Type)
-  ("member", Class, Member) -> how `X.Member := X.Member` compiles: {"read": access, "write": access}
-  ("method", Class, Member) -> how the call `X.Member` (no arguments) compiles: an access
-  ("basm", Name, Uses)      -> "kind:segment:offset" (kind 0 internal, 1 or 2 import) a BASM `call Name` reaches with only the units Uses in scope,
-                               None when BASM rejects it
-  ("unit", Name)            -> the unit a BASM `call Name` reaches with every probe unit in scope, None when BASM rejects it
-An access is ["field", offset, width] | ["call", target, words pushed incl. Self] | ["virtual", VMT slot].
-Targets are "segment:offset" in the probe EXE: equal targets are the same routine. A question DCC rejects
-is answered None.
+  ("member", Class, Member) -> {"read": access, "write": access}
+  ("method", Class, Member) -> access for zero-arg call `X.Member`
+  ("basm", Name, Uses)      -> "kind:seg:off" (kind 0=internal, 1/2=import) for BASM `call Name` under `Uses`
+  ("unit", Name)            -> unit name reached by BASM `call Name` under all probe units
+Access: ["field", off, width] | ["call", "seg:off", pushed_words_incl_self] | ["virtual", vmt_slot].
 """
 
 from __future__ import annotations
@@ -101,8 +95,7 @@ class Oracle:
             self.cache_path.write_text(json.dumps(self.answers, indent=0, sort_keys=True))
 
     def run(self, todo: list[tuple], uses: tuple[str, ...]) -> list[tuple[list[tuple], tuple[str, ...]]]:
-        """One DCC run for the batch. DCC stops at the first error: the parts around the question it names (the halves when it
-        names none) are returned to run next."""
+        """Run one DCC batch; on error, return sub-batches around the failing question (or halves if unnamed)."""
         self.work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.work) as name:
             work = Path(name)

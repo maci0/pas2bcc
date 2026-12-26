@@ -1,9 +1,6 @@
-"""Object parameters, for Borland as Delphi passes them.
+"""Cast pointer arguments passed as 32-bit `TObject` values so Borland pushes them in place like Delphi:
 
-A TObject is a pointer in the C source and 32 bits to Borland, which then pushes a pointer variable from its place as
-Delphi does:
-
-    TControl__Refresh(Form->Image)   ->   TControl__Refresh(*(TObject *)&Form->Image)
+    TControl__Refresh(Form->Image)  ->  TControl__Refresh(*(TObject *)&Form->Image)
 """
 from __future__ import annotations
 

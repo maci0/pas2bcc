@@ -1,8 +1,7 @@
-"""Names and types of the parsed Pascal program: what each identifier in a routine body denotes.
+"""Symbol resolution and Delphi 1 ({$A+}) type layout for parsed Pascal units.
 
-Layouts follow Delphi 1 defaults ({$A+}: a field of 2 bytes or more starts on an even offset, a record's
-size rounds up to even when it holds such a field). Names the tree does not declare (VCL, WinTypes) are
-`External` types; their members come from the probe oracle (oracle.py) when a translation needs them.
+Fields >=2 bytes align to even offsets; records containing one round size to even. Undeclared VCL/WinTypes
+names become `external` types resolved lazily via `oracle.py`.
 """
 
 from __future__ import annotations
@@ -96,12 +95,7 @@ class Program:
         oracle=None,
         entry_dpr: str | Path | None = None,
     ) -> None:
-        """Load units from `directory`.
-
-        oracle: an oracle.Oracle answering the instance size of external (VCL) parent classes.
-        entry_dpr: optional `.DPR` file limiting parsed units to those reachable from its `uses` clause.
-        When omitted, uses a single `*.DPR` if unique, or `HOLIDAY.DPR` if present, else all `*.PAS` files.
-        """
+        """Load units from `directory` (`oracle` resolves external parent sizes; `entry_dpr` defaults to unique `*.DPR`, `HOLIDAY.DPR`, or all `*.PAS`)."""
         self.oracle = oracle
         self.units: dict[str, Unit] = {}
         self.pending: list = []  # (pointer type, unit, target node, scope): resolved after a section

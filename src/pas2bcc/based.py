@@ -1,8 +1,6 @@
-"""Tables whose Pascal type starts at another index than 0.
+"""Fold non-zero Pascal array lower bounds into base addresses for Borland:
 
-Delphi puts the difference into the table's address. Borland does so when the C says it:
-
-    Ratings[Actor - 1]   ->   (Ratings - 1)[Actor]
+    Ratings[Actor - 1]  ->  (Ratings - 1)[Actor]
 """
 from __future__ import annotations
 
@@ -71,9 +69,7 @@ def table_name(operand: str) -> str:
 
 
 def spell_based(text: str) -> str:
-    """text with the first index of such a table taken from its address.
-
-    BASED names a table; `[]` stands for a subscript before the one meant."""
+    """Fold lower bounds from `BASED` (`[]` marks an earlier subscript) into table addresses."""
     blank = masked(text)
     edits: list[tuple[int, int, str]] = []
     for m in re.finditer(r"(?<=[\w)\]])\[", blank):

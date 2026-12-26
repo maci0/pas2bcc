@@ -1,12 +1,8 @@
-"""`return X;`, spelled out for Borland as Delphi compiles a function's result.
+"""Lower `return X;` to Delphi's single-exit `Result` local (distinct marker per exit prevents tail merging; see `arms.py`):
 
-Delphi keeps the result in a variable of the frame and loads it at the one exit:
+    { if (A) return X; return Y; }  ->  { T Result; if (A) { Result = X; goto leave; } Result = Y; leave: return Result; }
 
-    { if (A) return X; return Y; }   ->   { T Result; if (A) { Result = X; goto leave; } Result = Y; leave: return Result; }
-
-An instruction of its own before each jump (see arms.py) keeps Borland from merging two that return the same value.
-
-`return Result;`, `return L.Result;` and `return Self;` are that exit already.
+Leaves `return Result;`, `return L.Result;`, and `return Self;` unchanged.
 """
 from __future__ import annotations
 

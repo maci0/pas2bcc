@@ -44,8 +44,7 @@ LEADING = ""  # the name of the code before an object's first routine: that rout
 
 
 def read_omf(path: Path, leading: bool = False) -> dict[str, tuple[bytes, set[int], int]]:
-    """Return {public name: (code bytes, relocated positions, segment offset)} for a 16-bit OMF object, with leading
-    also {LEADING: ...} where code precedes the first public."""
+    """Return `{name: (code, relocated_offsets, seg_offset)}` from a 16-bit OMF object (incl. `LEADING` if `leading=True`)."""
     raw = path.read_bytes()
     code: dict[int, bytearray] = {}
     relocated: dict[int, set[int]] = {}
@@ -99,9 +98,7 @@ def _dispatched(code: bytes, routine: bytes) -> list[int]:
 
 
 def detached_tables(addresses: list[int], routines: list[tuple[str, tuple[bytes, set[int], int]]]) -> dict[int, int]:
-    """{i: position} where the code of routine i ends in the jump tables of routine i + 1 but the original has string
-    literals or another routine between the two (table_places finds the tables there).
-    addresses and routines (read_omf entries) are both in code order."""
+    """Map `{i: cut}` where routine `i` ends with jump tables of routine `i+1` separated by a gap in the original."""
     out = {}
     for i in range(len(routines) - 1):
         (_, (code, _, start)), (_, (user, _, entry)) = routines[i], routines[i + 1]
@@ -112,10 +109,7 @@ def detached_tables(addresses: list[int], routines: list[tuple[str, tuple[bytes,
 
 
 def table_places(original: bytes, address: int, user: tuple[bytes, set[int], int], end: int) -> list[tuple[int, int, int]]:
-    """Where the original has the jump tables of the routine at address: (start, stop, place) for each run of tables that
-    is in one piece there too, start and stop as object offsets. Delphi writes them among the routine's string literals,
-    in the order the code reaches them. original is the segment, user the routine's read_omf entry, end where its tables
-    end in the object."""
+    """Locate contiguous jump-table runs of `address` in `original`: `[(obj_start, obj_stop, orig_offset)]`."""
     code, _, entry = user
     offset = address & 0xFFFF
     places: list[tuple[int, int, int]] = []

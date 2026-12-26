@@ -1,12 +1,11 @@
-"""Arms that end alike, kept apart for Borland.
+"""Keep identical-tail `if`/`case` arms distinct for Borland (`asmopt.arm_ends` strips the marker).
 
-Delphi compiles every arm of an `if` or a `case` to its own end. Borland merges the tails of two that end alike, unless
-each ends with an instruction of its own. c_build.py gives them one, which asmopt.py (`arm_ends`) drops:
+Borland merges arms with identical tails unless each ends with a distinct instruction:
 
-    if (A) { S; } else ...       ->   if (A) { S; _CX = 0x7000 + n; } else ...
-    case K: S; break;            ->   case K: S; _CX = 0x7000 + n; break;
-    if (A) return;               ->   if (A) { _CX = 0x7000 + n; return; }        a jump over a jump, as in Delphi
-    if (A) { S; return; }        ->   if (A) { S; _CX = 0x7C00 + n; return; }     a jump to the exit, not to another jump
+    if (A) { S; } else ...  ->  if (A) { S; _CX = 0x7000 + n; } else ...
+    case K: S; break;       ->  case K: S; _CX = 0x7000 + n; break;
+    if (A) return;          ->  if (A) { _CX = 0x7000 + n; return; }        # jump over jump
+    if (A) { S; return; }   ->  if (A) { S; _CX = 0x7C00 + n; return; }     # jump to exit
 """
 from __future__ import annotations
 
