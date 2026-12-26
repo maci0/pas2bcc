@@ -372,33 +372,33 @@ C:\&gt; pytest -q
                 <tbody>
                   <tr aria-selected="true" data-icon="file-config.svg" data-count="3">
                     <th scope="row">1. Config &amp; NE</th>
-                    <td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td>
-                    <td>Root discovery, <code>pas2bcc.toml</code> config, C unit indexing, standalone 16-bit NE image &amp; relocation parser</td>
+                    <td data-col="modules"><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td>
+                    <td data-col="role">Root discovery, <code>pas2bcc.toml</code> config, C unit indexing, standalone 16-bit NE image &amp; relocation parser</td>
                   </tr>
                   <tr data-icon="tree.svg" data-count="2">
                     <th scope="row">2. Parse &amp; Analyze</th>
-                    <td><code>pascal.py</code>, <code>sema.py</code></td>
-                    <td>Delphi 1 Pascal lexer, parser, AST, and <code>{$A+}</code> type/scope layout</td>
+                    <td data-col="modules"><code>pascal.py</code>, <code>sema.py</code></td>
+                    <td data-col="role">Delphi 1 Pascal lexer, parser, AST, and <code>{$A+}</code> type/scope layout</td>
                   </tr>
                   <tr data-icon="script.svg" data-count="2">
                     <th scope="row">3. Translate</th>
-                    <td><code>translate.py</code>, <code>convert.py</code></td>
-                    <td>Pascal -&gt; C89 translator and variant-searching driver</td>
+                    <td data-col="modules"><code>translate.py</code>, <code>convert.py</code></td>
+                    <td data-col="role">Pascal -&gt; C89 translator and variant-searching driver</td>
                   </tr>
                   <tr data-icon="chip.svg" data-count="11">
                     <th scope="row">4. C Lowering</th>
-                    <td><code>objects.py</code>, <code>based.py</code>, <code>sums.py</code>, <code>arms.py</code>, <code>results.py</code>, <code>locals.py</code>, <code>loops.py</code>, <code>cases.py</code>, <code>stores.py</code>, <code>operands.py</code>, <code>cells.py</code></td>
-                    <td>11 source-to-source passes shaping Borland C89 into Delphi 1 evaluation order and frame layout</td>
+                    <td data-col="modules"><code>objects.py</code>, <code>based.py</code>, <code>sums.py</code>, <code>arms.py</code>, <code>results.py</code>, <code>locals.py</code>, <code>loops.py</code>, <code>cases.py</code>, <code>stores.py</code>, <code>operands.py</code>, <code>cells.py</code></td>
+                    <td data-col="role">11 source-to-source passes shaping Borland C89 into Delphi 1 evaluation order and frame layout</td>
                   </tr>
                   <tr data-icon="run.svg" data-count="7">
                     <th scope="row">5. Build &amp; OMF</th>
-                    <td><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
-                    <td>Unit rewriting, compilation orchestration, peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
+                    <td data-col="modules"><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
+                    <td data-col="role">Unit rewriting, compilation orchestration, peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
                   </tr>
                   <tr data-icon="check.svg" data-count="3">
                     <th scope="row">6. Verify</th>
-                    <td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td>
-                    <td>Multi-edition matching, relocation/jump-table verification, and DCC probe oracle</td>
+                    <td data-col="modules"><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td>
+                    <td data-col="role">Multi-edition matching, relocation/jump-table verification, and DCC probe oracle</td>
                   </tr>
                 </tbody>
               </table>
@@ -470,7 +470,8 @@ defines = ["ENGLISH", "SPLICE"]</pre>
       const row = event.detail?.items?.[0];
       if (!row) return;
       const stage = row.querySelector('th[scope="row"]');
-      const [mods, role] = row.querySelectorAll("td");
+      const mods = row.querySelector('[data-col="modules"]');
+      const role = row.querySelector('[data-col="role"]');
       const icon = pane.querySelector("img");
       const title = pane.querySelector(".win2k-infopane-title");
       const badge = pane.querySelector(".win2k-badge");
