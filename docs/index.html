@@ -1,251 +1,313 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="win2k">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>pas2bcc — Byte-Identical Pascal to Borland C++</title>
-  <meta name="description" content="Convert Turbo/Borland Pascal and Delphi 1 source into C89 that compiles through Borland C++ 3.1 to byte-identical 16-bit OMF output.">
+  <title>pas2bcc - Byte-Identical Pascal to Borland C++ 3.1</title>
+  <meta name="description" content="Convert Turbo/Borland Pascal and Delphi 1 source into C89 that compiles through Borland C++ 3.1 to byte-identical 16-bit OMF and NE output.">
+  <link rel="icon" type="image/svg+xml" href="vendor/win2kcss/icons/program.svg">
+  <link rel="stylesheet" href="vendor/win2kcss/win2k.min.css">
+  <script type="module" src="vendor/win2kcss/auto.min.js"></script>
   <style>
-    :root {
-      --bg: #0f1216;
-      --surface: #171b22;
-      --border: #28303d;
-      --text: #e6ebf2;
-      --muted: #98a4b5;
-      --accent: #5ab0ff;
-      --accent-soft: rgba(90, 176, 255, 0.14);
-      --ok: #46c98e;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--sys-desktop);
     }
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f6f8fa;
-        --surface: #ffffff;
-        --border: #d8dee6;
-        --text: #1b222c;
-        --muted: #586475;
-        --accent: #0969da;
-        --accent-soft: rgba(9, 105, 218, 0.08);
-        --ok: #1a7f37;
-      }
-    }
-    * { box-sizing: border-box; }
     body {
-      margin: 0;
-      font-family: var(--sans);
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.6;
-    }
-    .wrap {
-      max-width: 880px;
-      margin: 0 auto;
-      padding: 3rem 1.25rem 4rem;
-    }
-    header {
-      margin-bottom: 2.5rem;
-    }
-    .badge {
-      display: inline-block;
-      font-family: var(--mono);
-      font-size: 0.78rem;
-      padding: 0.2rem 0.6rem;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      border: 1px solid var(--border);
-      margin-bottom: 0.9rem;
-    }
-    h1 {
-      font-family: var(--mono);
-      font-size: clamp(2.2rem, 5vw, 3.2rem);
-      margin: 0 0 0.6rem;
-      letter-spacing: -0.02em;
-    }
-    .lead {
-      font-size: 1.15rem;
-      color: var(--muted);
-      margin: 0 0 1.5rem;
-      max-width: 68ch;
-    }
-    .actions {
       display: flex;
-      gap: 0.75rem;
-      flex-wrap: wrap;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 18px 12px 28px;
     }
-    .btn {
-      display: inline-block;
-      padding: 0.55rem 1rem;
-      border-radius: 8px;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.95rem;
-      border: 1px solid var(--border);
-      color: var(--text);
-      background: var(--surface);
+    .app-window {
+      width: min(940px, 100%);
+      position: static;
     }
-    .btn.primary {
-      background: var(--accent);
-      color: #fff;
-      border-color: transparent;
+    .app-body {
+      padding: 8px;
     }
-    h2 {
-      font-size: 1.35rem;
-      margin: 2.25rem 0 0.85rem;
-      padding-bottom: 0.35rem;
-      border-bottom: 1px solid var(--border);
+    .hero-frame {
+      padding: 4px;
+      background: var(--sys-desktop);
+      margin-bottom: 10px;
     }
-    .pipeline {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 0.85rem;
-      margin-top: 1rem;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1rem 1.1rem;
-    }
-    .card h3 {
-      margin: 0 0 0.35rem;
-      font-size: 0.98rem;
-      font-family: var(--mono);
-      color: var(--accent);
-    }
-    .card p {
-      margin: 0;
-      font-size: 0.92rem;
-      color: var(--muted);
-    }
-    pre {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1rem 1.15rem;
-      overflow-x: auto;
-      font-family: var(--mono);
-      font-size: 0.88rem;
-      line-height: 1.5;
-    }
-    code {
-      font-family: var(--mono);
-      font-size: 0.9em;
-    }
-    table {
+    .hero-frame img,
+    .diagram-box img {
+      display: block;
       width: 100%;
-      border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
-      font-size: 0.92rem;
+      height: auto;
     }
-    th, td {
-      text-align: left;
-      padding: 0.65rem 0.9rem;
-      border-bottom: 1px solid var(--border);
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
     }
-    th {
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 0.82rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+    .cli-list {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      line-height: 1.55;
     }
-    tr:last-child td { border-bottom: none; }
-    footer {
-      margin-top: 3rem;
-      padding-top: 1.25rem;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.9rem;
+    .cli-list code,
+    .win2k-table code,
+    .note code {
+      font-family: var(--win2k-font-mono);
+      font-size: 11px;
     }
-    a { color: var(--accent); }
+    .actions-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 8px;
+    }
+    .diagram-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .diagram-box {
+      padding: 4px;
+      background: var(--sys-desktop);
+    }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--sys-window);
+    }
+    .table-wrap .win2k-table {
+      width: 100%;
+    }
+    .note {
+      margin: 6px 0 0;
+      line-height: 1.45;
+    }
+    .spacer {
+      flex: 1;
+    }
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <header>
-      <div class="badge">Turbo/Borland Pascal &amp; Delphi 1 → Borland C++ 3.1</div>
-      <h1>pas2bcc</h1>
-      <p class="lead">
-        A byte-identical Pascal-to-C converter and 16-bit OMF lowering pipeline.
-        Translates Pascal routines into readable C89, compiles them with Borland C++ 3.1,
-        rewrites the generated assembly to match Borland Pascal / Delphi 1 codegen,
-        and links verified OMF objects back into the original binary.
-      </p>
-      <div class="actions">
-        <a class="btn primary" href="https://github.com/maci0/pas2bcc">View on GitHub</a>
-        <a class="btn" href="https://github.com/maci0/holidaydecomp">Origin: holidaydecomp</a>
+  <div class="win2k-window app-window" role="application" aria-labelledby="app-title">
+    <header class="win2k-titlebar">
+      <img src="vendor/win2kcss/icons/program.svg" width="16" height="16" alt="">
+      <span class="win2k-titlebar-text" id="app-title">pas2bcc v0.2.0 - Pascal to Borland C++ 3.1 Lowering Pipeline</span>
+      <div class="win2k-titlebar-buttons" aria-hidden="true">
+        <span class="win2k-titlebar-btn win2k-minimize"></span>
+        <span class="win2k-titlebar-btn win2k-maximize"></span>
+        <span class="win2k-titlebar-btn win2k-close"></span>
       </div>
     </header>
 
-    <section>
-      <h2>Pipeline</h2>
-      <div class="pipeline">
-        <div class="card">
-          <h3>1. Parse &amp; Analyze</h3>
-          <p><code>pascal.py</code> and <code>sema.py</code> lex, parse, and type-check Pascal units, records, ranges, sets, and routines.</p>
-        </div>
-        <div class="card">
-          <h3>2. Translate to C89</h3>
-          <p><code>translate.py</code> and <code>convert.py</code> emit C89 source and search spelling variants against the original binary.</p>
-        </div>
-        <div class="card">
-          <h3>3. C Lowering Passes</h3>
-          <p><code>loops</code>, <code>cases</code>, <code>results</code>, <code>arms</code>, <code>locals</code>, <code>stores</code>, <code>operands</code>, <code>sums</code>, <code>based</code>, <code>objects</code>, <code>cells</code>.</p>
-        </div>
-        <div class="card">
-          <h3>4. ASM &amp; OMF Match</h3>
-          <p><code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, and <code>link.py</code> assemble and patch 16-bit OMF objects.</p>
-        </div>
+    <nav class="win2k-toolbar" aria-label="Project links">
+      <a class="win2k-tool" href="https://github.com/maci0/pas2bcc">
+        <img src="vendor/win2kcss/icons/globe.svg" width="16" height="16" alt=""> GitHub
+      </a>
+      <a class="win2k-tool" href="https://github.com/maci0/pas2bcc/releases/tag/v0.2.0">
+        <img src="vendor/win2kcss/icons/run.svg" width="16" height="16" alt=""> v0.2.0 Release
+      </a>
+      <a class="win2k-tool" href="https://github.com/maci0/holidaydecomp">
+        <img src="vendor/win2kcss/icons/folder.svg" width="16" height="16" alt=""> Origin: holidaydecomp
+      </a>
+      <span class="win2k-separator"></span>
+      <a class="win2k-tool" href="https://maci0.github.io/win2kcss/">
+        <img src="vendor/win2kcss/icons/view.svg" width="16" height="16" alt=""> Built with win2kcss
+      </a>
+      <span class="spacer"></span>
+      <button type="button" class="win2k-tool" id="contrast-toggle" aria-pressed="false" data-tooltip="Toggle win2kcss accessible high-contrast mode">
+        <img src="vendor/win2kcss/icons/settings.svg" width="16" height="16" alt=""> High Contrast
+      </button>
+    </nav>
+
+    <main class="app-body">
+      <div class="win2k-tabs" role="tablist" aria-label="pas2bcc sections">
+        <button type="button" class="win2k-tab" role="tab" id="t-overview" aria-selected="true" aria-controls="p-overview">Overview</button>
+        <button type="button" class="win2k-tab" role="tab" id="t-diagrams" aria-selected="false" aria-controls="p-diagrams">Pipeline Diagrams</button>
+        <button type="button" class="win2k-tab" role="tab" id="t-modules" aria-selected="false" aria-controls="p-modules">Modules</button>
+        <button type="button" class="win2k-tab" role="tab" id="t-config" aria-selected="false" aria-controls="p-config">Config &amp; CLI</button>
       </div>
-    </section>
 
-    <section>
-      <h2>Quick Start</h2>
-      <pre><code>git clone https://github.com/maci0/pas2bcc.git
-cd pas2bcc
-pip install -e ".[dev]"
-ruff check .
-pytest</code></pre>
-      <p>
-        16-bit NE executable inspection, relocation parsing, and EXE linking/splicing
-        are built in (<code>ne.py</code>) with no external <code>rebrew</code> dependency.
-        Projects can configure paths, tool images, targets, and editions via
-        <code>pas2bcc.toml</code> or <code>PAS2BCC_ROOT</code>.
-      </p>
-      <p>
-        Installed CLI entry points: <code>pas2bcc-build</code>, <code>pas2bcc-convert</code>,
-        <code>pas2bcc-asmopt</code>, <code>pas2bcc-delphify</code>, and <code>pas2bcc-callees</code>.
-      </p>
-    </section>
+      <section class="win2k-tab-page" role="tabpanel" id="p-overview" aria-labelledby="t-overview">
+        <div class="win2k-sunken hero-frame">
+          <img src="assets/logo.svg" alt="pas2bcc Windows 2000 banner">
+        </div>
 
-    <section>
-      <h2>Modules</h2>
-      <table>
-        <thead>
-          <tr><th>Module</th><th>Role</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td><td>Project config/root discovery, C source indexing, and standalone 16-bit NE image/relocation parser</td></tr>
-          <tr><td><code>pascal.py</code>, <code>sema.py</code></td><td>Pascal lexer, parser, AST, and semantic analysis</td></tr>
-          <tr><td><code>translate.py</code>, <code>convert.py</code></td><td>Pascal → C89 translator and variant-searching driver</td></tr>
-          <tr><td><code>asmopt.py</code></td><td>Peephole assembly optimizer matching Borland Pascal / Delphi 1 codegen</td></tr>
-          <tr><td><code>c_build.py</code>, <code>filler.py</code></td><td>Build orchestration and Pascal/C unit-rewriting, filler, and literal helpers</td></tr>
-          <tr><td><code>delphify.py</code>, <code>reach.py</code></td><td>Forward jump lengthening and OMF object patching for Delphi/BP linking</td></tr>
-          <tr><td><code>omf.py</code>, <code>link.py</code></td><td>16-bit OMF record parsing, fixup masking, and symbol linking</td></tr>
-          <tr><td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td><td>Multi-edition text placement, relocation target verification, and oracle checks</td></tr>
-        </tbody>
-      </table>
-    </section>
+        <p class="note">
+          Translates Turbo/Borland Pascal and Delphi 1 routines into readable C89, compiles them through
+          Borland C++ 3.1, rewrites the assembly to match Delphi 1 codegen, verifies 16-bit NE relocations
+          natively via <code>pas2bcc.ne</code> (no external <code>rebrew</code> dependency), and links
+          byte-identical objects back into the target executable.
+        </p>
 
-    <footer>
-      Extracted from <a href="https://github.com/maci0/holidaydecomp">holidaydecomp</a>.
-      Built for byte-identical 16-bit Borland Pascal &amp; Delphi 1 reconstruction workflows.
+        <div class="grid-2">
+          <fieldset class="win2k-groupbox">
+            <legend>Quick Start (Command Prompt)</legend>
+            <pre class="win2k-console">C:\&gt; git clone https://github.com/maci0/pas2bcc.git
+C:\&gt; cd pas2bcc
+C:\&gt; pip install -e ".[dev]"
+C:\&gt; ruff check .
+All checks passed!
+C:\&gt; pytest -q
+695 passed</pre>
+            <div class="actions-row">
+              <a class="win2k-button win2k-default" href="https://github.com/maci0/pas2bcc">View on GitHub</a>
+              <a class="win2k-button" href="https://github.com/maci0/pas2bcc/releases/tag/v0.2.0">Download v0.2.0</a>
+            </div>
+          </fieldset>
+
+          <fieldset class="win2k-groupbox">
+            <legend>Installed CLI Entry Points</legend>
+            <ul class="cli-list">
+              <li><code>pas2bcc-build</code>: compile, lower, assemble, patch, and SHA-256 verify units</li>
+              <li><code>pas2bcc-convert</code>: translate Pascal routines to C89 and search exact variants</li>
+              <li><code>pas2bcc-asmopt</code>: rewrite Borland C++ 3.1 <code>-S</code> assembly to Delphi 1 shape</li>
+              <li><code>pas2bcc-delphify</code>: apply length-preserving Delphi 1 encodings to OMF objects</li>
+              <li><code>pas2bcc-callees</code>: verify calls, data refs, and jump tables vs NE relocations</li>
+            </ul>
+          </fieldset>
+        </div>
+
+        <fieldset class="win2k-groupbox" style="margin-top: 10px;">
+          <legend>Build &amp; Verification Overview</legend>
+          <div class="win2k-sunken diagram-box">
+            <img src="assets/diagram-build.svg" alt="Build and verification pipeline diagram">
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="win2k-tab-page" role="tabpanel" id="p-diagrams" aria-labelledby="t-diagrams" hidden>
+        <div class="diagram-stack">
+          <fieldset class="win2k-groupbox">
+            <legend>1. Build &amp; Verification Pipeline (pas2bcc-build)</legend>
+            <div class="win2k-sunken diagram-box">
+              <img src="assets/diagram-build.svg" alt="Build and verification pipeline diagram">
+            </div>
+          </fieldset>
+
+          <fieldset class="win2k-groupbox">
+            <legend>2. Pascal -&gt; C89 Conversion (pas2bcc-convert)</legend>
+            <div class="win2k-sunken diagram-box">
+              <img src="assets/diagram-convert.svg" alt="Pascal to C89 conversion pipeline diagram">
+            </div>
+          </fieldset>
+
+          <fieldset class="win2k-groupbox">
+            <legend>3. C Lowering Pass Order (c_build.compile_unit)</legend>
+            <div class="win2k-sunken diagram-box">
+              <img src="assets/diagram-lowering.svg" alt="13-step C lowering pass order diagram">
+            </div>
+          </fieldset>
+
+          <fieldset class="win2k-groupbox">
+            <legend>4. NE Executable Integration Modes</legend>
+            <div class="win2k-sunken diagram-box">
+              <img src="assets/diagram-integration.svg" alt="NE integration modes diagram">
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <section class="win2k-tab-page" role="tabpanel" id="p-modules" aria-labelledby="t-modules" hidden>
+        <fieldset class="win2k-groupbox">
+          <legend>Package Modules (click column headers to sort)</legend>
+          <div class="win2k-sunken table-wrap">
+            <table class="win2k-table">
+              <thead>
+                <tr>
+                  <th><button type="button">Stage</button></th>
+                  <th><button type="button">Modules</button></th>
+                  <th><button type="button">Role</button></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>1. Config &amp; NE</td>
+                  <td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td>
+                  <td>Root discovery, <code>pas2bcc.toml</code> config, C unit indexing, standalone 16-bit NE image &amp; relocation parser</td>
+                </tr>
+                <tr>
+                  <td>2. Parse &amp; Analyze</td>
+                  <td><code>pascal.py</code>, <code>sema.py</code></td>
+                  <td>Delphi 1 Pascal lexer, parser, AST, and <code>{$A+}</code> type/scope layout</td>
+                </tr>
+                <tr>
+                  <td>3. Translate</td>
+                  <td><code>translate.py</code>, <code>convert.py</code></td>
+                  <td>Pascal -&gt; C89 translator and variant-searching driver</td>
+                </tr>
+                <tr>
+                  <td>4. C Lowering</td>
+                  <td><code>objects.py</code>, <code>based.py</code>, <code>sums.py</code>, <code>arms.py</code>, <code>results.py</code>, <code>locals.py</code>, <code>loops.py</code>, <code>cases.py</code>, <code>stores.py</code>, <code>operands.py</code>, <code>cells.py</code></td>
+                  <td>11 source-to-source passes shaping Borland C89 into Delphi 1 evaluation order and frame layout</td>
+                </tr>
+                <tr>
+                  <td>5. Build &amp; OMF</td>
+                  <td><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
+                  <td>Unit rewriting, compilation orchestration, peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
+                </tr>
+                <tr>
+                  <td>6. Verify</td>
+                  <td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td>
+                  <td>Multi-edition matching, relocation/jump-table verification, and DCC probe oracle</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="win2k-tab-page" role="tabpanel" id="p-config" aria-labelledby="t-config" hidden>
+        <div class="grid-2">
+          <fieldset class="win2k-groupbox">
+            <legend>Example pas2bcc.toml</legend>
+            <pre class="win2k-console">c_root = "src/c"
+pas_root = "src/main"
+original_exe = "original/app.exe"
+entry_dpr = "APP.DPR"
+compilers = 8
+
+[targets.main]
+status_key = "measurement"
+exe = "APP.EXE"
+
+[editions.english]
+exe = "original/app_en.exe"
+map_file = "bin/english/APP.MAP"
+defines = ["ENGLISH", "SPLICE"]</pre>
+          </fieldset>
+
+          <fieldset class="win2k-groupbox">
+            <legend>Environment &amp; Root Discovery</legend>
+            <p class="note">
+              <code>pas2bcc.config.load_config()</code> checks <code>PAS2BCC_ROOT</code> first, then walks
+              upward for <code>pas2bcc.toml</code> or <code>rebrew-project.toml</code>.
+            </p>
+            <ul class="cli-list">
+              <li><code>PAS2BCC_ROOT</code>: explicit project root path</li>
+              <li><code>PAS2BCC_ORIGINAL_EXE</code>: reference 16-bit NE executable</li>
+              <li><code>PAS2BCC_BORLAND_IMAGE</code>: Borland C++ 3.1 container image</li>
+              <li><code>PAS2BCC_WATCOM_IMAGE</code>: Open Watcom <code>wasm</code> image</li>
+              <li><code>PAS2BCC_DELPHI_IMAGE</code>: Delphi 1 DCC probe image</li>
+            </ul>
+          </fieldset>
+        </div>
+      </section>
+    </main>
+
+    <footer class="win2k-statusbar" role="status">
+      <span class="win2k-statusbar-pane">pas2bcc v0.2.0 - Standalone 16-bit Pascal to Borland C++ 3.1 toolchain</span>
+      <span class="win2k-statusbar-pane">695 tests passing</span>
+      <span class="win2k-statusbar-pane">UI: win2kcss</span>
+      <span class="win2k-grip" aria-hidden="true"></span>
     </footer>
-  </main>
+  </div>
+
+  <script>
+    const btn = document.getElementById("contrast-toggle");
+    btn.addEventListener("click", () => {
+      const on = document.documentElement.classList.toggle("win2k-accessible");
+      btn.setAttribute("aria-pressed", String(on));
+    });
+  </script>
 </body>
 </html>

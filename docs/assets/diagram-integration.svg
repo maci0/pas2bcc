@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 276" width="880" height="276" role="img" aria-label="NE Executable Integration Modes">
+  <defs>
+    <linearGradient id="w2k-title" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0a246a"/>
+      <stop offset="55%" stop-color="#2b4983"/>
+      <stop offset="100%" stop-color="#a6caf0"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#0a246a"/>
+    </marker>
+    <marker id="arr-dk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#404040"/>
+    </marker>
+  </defs>
+  <!-- Win2k Desktop -->
+  <rect x="0" y="0" width="880" height="276" fill="#3a6ea5" shape-rendering="crispEdges"/>
+  <!-- Window Frame -->
+  <rect x="12" y="12" width="856" height="252" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="12" width="856" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="12" width="1" height="252" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="263" width="856" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="867" y="12" width="1" height="252" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="13" y="13" width="854" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="13" y="13" width="1" height="250" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="13" y="262" width="854" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="866" y="13" width="1" height="250" fill="#808080" shape-rendering="crispEdges"/>
+  <!-- Active Titlebar -->
+  <rect x="15" y="15" width="850" height="22" fill="url(#w2k-title)" shape-rendering="crispEdges"/>
+  <rect x="19" y="19" width="14" height="14" fill="#d4d0c8" stroke="#404040" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="20" y="20" width="12" height="4" fill="#0a246a" shape-rendering="crispEdges"/>
+<rect x="21" y="26" width="10" height="5" fill="#ffffff" shape-rendering="crispEdges"/>
+  <text x="39" y="30" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="700" fill="#ffffff">NE Executable Integration Modes</text>
+  <rect x="813" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="813" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="813" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="813" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="828" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="814" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="814" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="814" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="827" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="817" y="28" width="6" height="2" fill="#000000" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="829" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="844" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="830" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="830" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="830" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="843" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="832" y="22" width="9" height="8" fill="none" stroke="#000000" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="832" y="22" width="9" height="2" fill="#000000" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="847" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="862" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="848" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="848" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="848" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="861" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<path d="M851,22 L858,29 M858,22 L851,29" stroke="#000000" stroke-width="1.6"/>
+  <!-- Client Area -->
+<rect x="24" y="50" width="832" height="184" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="25" y="51" width="830" height="182" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="34" y="44" width="280" height="14" fill="#d4d0c8"/>
+<text x="38" y="54" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">NE Executable Integration Strategy (c_build.py)</text>
+<rect x="40" y="108" width="144" height="62" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="40" y="108" width="144" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="40" y="108" width="1" height="62" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="40" y="169" width="144" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="183" y="108" width="1" height="62" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="41" y="109" width="142" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="41" y="109" width="1" height="60" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="41" y="168" width="142" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="182" y="109" width="1" height="60" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="42" y="110" width="140" height="17" fill="#0a246a" shape-rendering="crispEdges"/>
+<text x="112.0" y="122" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#ffffff">OMF Object</text>
+<text x="112.0" y="140" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#404040">delphify.py output</text>
+<text x="112.0" y="153" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#404040">publics + FIXUPPs</text>
+<rect x="224" y="108" width="174" height="62" fill="#ffffe1" shape-rendering="crispEdges"/>
+<rect x="224" y="108" width="174" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="224" y="108" width="1" height="62" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="224" y="169" width="174" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="397" y="108" width="1" height="62" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="225" y="109" width="172" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="225" y="109" width="1" height="60" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="225" y="168" width="172" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="396" y="109" width="1" height="60" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<text x="311.0" y="124" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">In unit suffix?</text>
+<text x="311.0" y="139" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">No SPLICE needed,</text>
+<text x="311.0" y="152" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">ascending ADDRESS order</text>
+<rect x="444" y="152" width="184" height="66" fill="#ffffe1" shape-rendering="crispEdges"/>
+<rect x="444" y="152" width="184" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="444" y="152" width="1" height="66" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="444" y="217" width="184" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="627" y="152" width="1" height="66" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="445" y="153" width="182" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="445" y="153" width="1" height="64" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="445" y="216" width="182" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="626" y="153" width="1" height="64" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<text x="536.0" y="168" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">Filler-eligible?</text>
+<text x="536.0" y="183" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">Top-level, BASM/Pascal</text>
+<text x="536.0" y="196" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">reachable, relocs kept</text>
+<rect x="444" y="66" width="392" height="62" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="444" y="66" width="392" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="444" y="66" width="1" height="62" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="444" y="127" width="392" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="835" y="66" width="1" height="62" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="445" y="67" width="390" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="445" y="67" width="1" height="60" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="445" y="126" width="390" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="834" y="67" width="1" height="60" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="446" y="68" width="388" height="17" fill="#006400" shape-rendering="crispEdges"/>
+<text x="640.0" y="80" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#ffffff">1. Direct DCC {$L} Link</text>
+<text x="640.0" y="98" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#404040">swap_unit() replaces Pascal body with external + {$L}</text>
+<text x="640.0" y="111" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#404040">Delphi links OMF object directly at segment end</text>
+<rect x="666" y="138" width="170" height="44" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="138" width="170" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="138" width="1" height="44" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="181" width="170" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="835" y="138" width="1" height="44" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="667" y="139" width="168" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="667" y="139" width="1" height="42" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="667" y="180" width="168" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="834" y="139" width="1" height="42" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="668" y="140" width="166" height="17" fill="#2b4983" shape-rendering="crispEdges"/>
+<text x="751.0" y="152" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#ffffff">2. Filler + link.py</text>
+<text x="751.0" y="170" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#404040">fill_unit() + reloc chains</text>
+<rect x="666" y="188" width="170" height="40" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="188" width="170" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="188" width="1" height="40" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="666" y="227" width="170" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="835" y="188" width="1" height="40" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="667" y="189" width="168" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="667" y="189" width="1" height="38" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="667" y="226" width="168" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="834" y="189" width="1" height="38" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="668" y="190" width="166" height="17" fill="#404040" shape-rendering="crispEdges"/>
+<text x="751.0" y="202" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#ffffff">3. Raw Splice</text>
+<text x="751.0" y="220" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#404040">splice() outside relocs</text>
+<path d="M184,139 H223" fill="none" stroke="#0a246a" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M311,108 V97 H443" fill="none" stroke="#0a246a" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="330" y="84" width="32" height="15" fill="#d4d0c8" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="346" y="95" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-weight="700" fill="#006400">Yes</text>
+<path d="M398,154 H420 V185 H443" fill="none" stroke="#0a246a" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="404" y="162" width="28" height="15" fill="#d4d0c8" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="418" y="173" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-weight="700" fill="#0a246a">No</text>
+<path d="M628,168 H646 V160 H665" fill="none" stroke="#0a246a" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="638" y="156" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-weight="700" fill="#006400">Yes</text>
+<path d="M628,200 H646 V208 H665" fill="none" stroke="#0a246a" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="638" y="218" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-weight="700" fill="#404040">No</text>
+  <rect x="16" y="242" width="680" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<path d="M16,259 V242 H696" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M16,259.5 H695.5 V242" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="22" y="254.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">Lightest strategy preserving exact NE segment layout and relocation chains</text>
+<rect x="698" y="242" width="164" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<path d="M698,259 V242 H862" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M698,259.5 H861.5 V242" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="704" y="254.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">3 Modes</text>
+</svg>

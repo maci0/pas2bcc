@@ -1,141 +1,177 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 240" width="880" height="240" role="img" aria-labelledby="title desc">
-  <title id="title">pas2bcc</title>
-  <desc>Byte-identical Pascal to Borland C++ 3.1 converter and 16-bit OMF lowering pipeline</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 248" width="880" height="248" role="img" aria-label="pas2bcc.exe - Byte-Identical Pascal to Borland C++ Pipeline">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b1017"/>
-      <stop offset="55%" stop-color="#111824"/>
-      <stop offset="100%" stop-color="#0d1722"/>
+    <linearGradient id="w2k-title" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0a246a"/>
+      <stop offset="55%" stop-color="#2b4983"/>
+      <stop offset="100%" stop-color="#a6caf0"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#5ab0ff"/>
-      <stop offset="55%" stop-color="#4fd1c5"/>
-      <stop offset="100%" stop-color="#46c98e"/>
-    </linearGradient>
-    <linearGradient id="pascalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7cc4ff"/>
-      <stop offset="100%" stop-color="#3b82f6"/>
-    </linearGradient>
-    <linearGradient id="cGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5eead4"/>
-      <stop offset="100%" stop-color="#22c55e"/>
-    </linearGradient>
-    <linearGradient id="chipBorder" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5ab0ff" stop-opacity="0.7"/>
-      <stop offset="100%" stop-color="#46c98e" stop-opacity="0.7"/>
-    </linearGradient>
-    <radialGradient id="glowLeft" cx="18%" cy="50%" r="42%">
-      <stop offset="0%" stop-color="#5ab0ff" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#5ab0ff" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glowRight" cx="84%" cy="48%" r="38%">
-      <stop offset="0%" stop-color="#46c98e" stop-opacity="0.15"/>
-      <stop offset="100%" stop-color="#46c98e" stop-opacity="0"/>
-    </radialGradient>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#8fb4dc" stroke-opacity="0.06" stroke-width="1"/>
-    </pattern>
-    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="3.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#0a246a"/>
+    </marker>
+    <marker id="arr-dk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#404040"/>
+    </marker>
   </defs>
-
-  <!-- Outer rounded banner -->
-  <rect x="4" y="4" width="872" height="232" rx="22" fill="url(#bg)" stroke="#263344" stroke-width="1.5"/>
-  <rect x="4" y="4" width="872" height="232" rx="22" fill="url(#grid)"/>
-  <rect x="4" y="4" width="872" height="232" rx="22" fill="url(#glowLeft)"/>
-  <rect x="4" y="4" width="872" height="232" rx="22" fill="url(#glowRight)"/>
-
-  <!-- Subtle corner byte-stream decoration (top right) -->
-  <g text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#6f89a6" fill-opacity="0.45" letter-spacing="1.2">
-    <text x="844" y="38">55 89 E5 8B 46 06</text>
-    <text x="844" y="56">9A 00 00 00 00 CB</text>
-  </g>
-
-  <!-- Top accent bar -->
-  <rect x="34" y="28" width="64" height="3" rx="1.5" fill="url(#accent)" opacity="0.9"/>
-
-  <!-- Emblem: 16-bit chip / lowering bridge -->
-  <g transform="translate(46, 56)">
-    <!-- Chip pins -->
-    <g stroke="#3e5570" stroke-width="2.5" stroke-linecap="round">
-      <line x1="28" y1="-10" x2="28" y2="2"/>
-      <line x1="52" y1="-10" x2="52" y2="2"/>
-      <line x1="76" y1="-10" x2="76" y2="2"/>
-      <line x1="100" y1="-10" x2="100" y2="2"/>
-      <line x1="28" y1="126" x2="28" y2="138"/>
-      <line x1="52" y1="126" x2="52" y2="138"/>
-      <line x1="76" y1="126" x2="76" y2="138"/>
-      <line x1="100" y1="126" x2="100" y2="138"/>
-      <line x1="-10" y1="30" x2="2" y2="30"/>
-      <line x1="-10" y1="54" x2="2" y2="54"/>
-      <line x1="-10" y1="78" x2="2" y2="78"/>
-      <line x1="-10" y1="102" x2="2" y2="102"/>
-      <line x1="126" y1="30" x2="138" y2="30"/>
-      <line x1="126" y1="54" x2="138" y2="54"/>
-      <line x1="126" y1="78" x2="138" y2="78"/>
-      <line x1="126" y1="102" x2="138" y2="102"/>
-    </g>
-
-    <!-- Chip body -->
-    <rect x="0" y="0" width="128" height="128" rx="22" fill="#0d141e" stroke="url(#chipBorder)" stroke-width="2"/>
-    <rect x="9" y="9" width="110" height="110" rx="15" fill="#121c29" stroke="#223246" stroke-width="1"/>
-
-    <!-- Left block: Pascal { } diamond / brace -->
-    <rect x="19" y="29" width="32" height="50" rx="8" fill="url(#pascalGrad)" fill-opacity="0.18" stroke="url(#pascalGrad)" stroke-width="1.8"/>
-    <text x="35" y="61" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" font-size="22" fill="#8fd0ff">P</text>
-
-    <!-- Center lowering chevron -->
-    <g filter="url(#softGlow)">
-      <path d="M57 54 L71 54 M65 46 L73 54 L65 62" fill="none" stroke="url(#accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-
-    <!-- Right block: Borland C++ -->
-    <rect x="77" y="29" width="32" height="50" rx="8" fill="url(#cGrad)" fill-opacity="0.18" stroke="url(#cGrad)" stroke-width="1.8"/>
-    <text x="93" y="61" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" font-size="22" fill="#7cf0c8">C</text>
-
-    <!-- Byte-identical equality strip -->
-    <rect x="20" y="90" width="88" height="18" rx="5" fill="#0c121b" stroke="#283c52" stroke-width="1"/>
-    <circle cx="31" cy="99" r="2.8" fill="#5ab0ff"/>
-    <circle cx="40.5" cy="99" r="2.8" fill="#4fd1c5"/>
-    <circle cx="50" cy="99" r="2.8" fill="#46c98e"/>
-    <text x="81" y="102.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#a8c3df" letter-spacing="0.7">16-BIT</text>
-  </g>
-
-  <!-- Wordmark -->
-  <g transform="translate(218, 108)">
-    <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="800" font-size="78" letter-spacing="-3.2">
-      <tspan fill="#edf4fc">pas</tspan><tspan fill="url(#accent)">2</tspan><tspan fill="#edf4fc">bcc</tspan>
-    </text>
-    <!-- Subtitle -->
-    <text x="3" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="500" fill="#9fb2c8" letter-spacing="0.2">
-      Byte-identical Pascal → Borland C++ 3.1 &amp; 16-bit OMF lowering pipeline
-    </text>
-    <!-- Stage pills -->
-    <g transform="translate(2, 62)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600">
-      <rect x="0" y="0" width="96" height="24" rx="12" fill="#152233" stroke="#2a4360" stroke-width="1"/>
-      <text x="48" y="16" text-anchor="middle" fill="#8fd0ff">Turbo / D1</text>
-
-      <rect x="106" y="0" width="90" height="24" rx="12" fill="#13252a" stroke="#234d52" stroke-width="1"/>
-      <text x="151" y="16" text-anchor="middle" fill="#6fe3d5">C89 Lower</text>
-
-      <rect x="206" y="0" width="84" height="24" rx="12" fill="#122720" stroke="#245240" stroke-width="1"/>
-      <text x="248" y="16" text-anchor="middle" fill="#6ee7a9">ASM Opt</text>
-
-      <rect x="300" y="0" width="96" height="24" rx="12" fill="#162230" stroke="#2b425c" stroke-width="1"/>
-      <text x="348" y="16" text-anchor="middle" fill="#c7daef">OMF Match</text>
-
-      <rect x="406" y="0" width="98" height="24" rx="12" fill="#112822" stroke="#2c6b53" stroke-width="1"/>
-      <text x="455" y="16" text-anchor="middle" fill="#46c98e">✓ SHA-256</text>
-    </g>
-  </g>
-
-  <!-- Subtle bottom-right hex footer -->
-  <text x="844" y="218" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#5e7691" letter-spacing="1">
-    OMF · NE · 80286 · BYTE-EXACT
-  </text>
+  <!-- Win2k Desktop -->
+  <rect x="0" y="0" width="880" height="248" fill="#3a6ea5" shape-rendering="crispEdges"/>
+  <!-- Window Frame -->
+  <rect x="12" y="12" width="856" height="224" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="12" width="856" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="12" width="1" height="224" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="12" y="235" width="856" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="867" y="12" width="1" height="224" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="13" y="13" width="854" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="13" y="13" width="1" height="222" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="13" y="234" width="854" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="866" y="13" width="1" height="222" fill="#808080" shape-rendering="crispEdges"/>
+  <!-- Active Titlebar -->
+  <rect x="15" y="15" width="850" height="22" fill="url(#w2k-title)" shape-rendering="crispEdges"/>
+  <rect x="19" y="19" width="14" height="14" fill="#d4d0c8" stroke="#404040" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="20" y="20" width="12" height="4" fill="#0a246a" shape-rendering="crispEdges"/>
+<rect x="21" y="26" width="10" height="5" fill="#ffffff" shape-rendering="crispEdges"/>
+  <text x="39" y="30" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="700" fill="#ffffff">pas2bcc.exe - Byte-Identical Pascal to Borland C++ Pipeline</text>
+  <rect x="813" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="813" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="813" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="813" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="828" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="814" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="814" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="814" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="827" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="817" y="28" width="6" height="2" fill="#000000" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="829" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="829" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="844" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="830" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="830" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="830" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="843" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="832" y="22" width="9" height="8" fill="none" stroke="#000000" stroke-width="1" shape-rendering="crispEdges"/>
+<rect x="832" y="22" width="9" height="2" fill="#000000" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="16" height="14" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="16" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="847" y="19" width="1" height="14" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="847" y="32" width="16" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="862" y="19" width="1" height="14" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="848" y="20" width="14" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="848" y="20" width="1" height="12" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="848" y="31" width="14" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="861" y="20" width="1" height="12" fill="#808080" shape-rendering="crispEdges"/>
+<path d="M851,22 L858,29 M858,22 L851,29" stroke="#000000" stroke-width="1.6"/>
+  <!-- Client Area -->
+<rect x="22" y="44" width="836" height="162" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="22" y="44" width="836" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="22" y="44" width="1" height="162" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="22" y="205" width="836" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="857" y="44" width="1" height="162" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="23" y="45" width="834" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="23" y="45" width="1" height="160" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="23" y="204" width="834" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="856" y="45" width="1" height="160" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="24" y="46" width="184" height="158" fill="#0a246a" shape-rendering="crispEdges"/>
+<rect x="24" y="46" width="184" height="6" fill="#a6caf0" shape-rendering="crispEdges"/>
+<text x="34" y="68" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="9.5" fill="#a6caf0" fill-opacity="0.7">55 89 E5 8B 46 06</text>
+<text x="34" y="196" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="9.5" fill="#a6caf0" fill-opacity="0.7">9A 00 00 00 00 CB</text>
+<rect x="38" y="82" width="156" height="86" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="38" y="82" width="156" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="38" y="82" width="1" height="86" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="38" y="167" width="156" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="193" y="82" width="1" height="86" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="39" y="83" width="154" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="39" y="83" width="1" height="84" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="39" y="166" width="154" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="192" y="83" width="1" height="84" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="48" y="94" width="52" height="42" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="48" y="94" width="52" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="48" y="94" width="1" height="42" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="48" y="135" width="52" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="99" y="94" width="1" height="42" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="49" y="95" width="50" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="49" y="95" width="1" height="40" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="49" y="134" width="50" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="98" y="95" width="1" height="40" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<text x="74" y="121" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="16" font-weight="700" fill="#0a246a">PAS</text>
+<path d="M106,115 H122 M117,110 L123,115 L117,120" fill="none" stroke="#0a246a" stroke-width="2.2" stroke-linecap="square"/>
+<rect x="130" y="94" width="54" height="42" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="130" y="94" width="54" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="130" y="94" width="1" height="42" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="130" y="135" width="54" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="183" y="94" width="1" height="42" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="131" y="95" width="52" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="131" y="95" width="1" height="40" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="131" y="134" width="52" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="182" y="95" width="1" height="40" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<text x="157" y="121" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="16" font-weight="700" fill="#006400">BCC</text>
+<rect x="48" y="144" width="136" height="16" fill="#ffffe1" shape-rendering="crispEdges"/>
+<path d="M48,159 V144 H184" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M48,159.5 H183.5 V144" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="116" y="155.5" text-anchor="middle" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="9.5" font-weight="700" fill="#000000">16-BIT OMF / NE</text>
+<text x="234" y="108" font-family="'Lucida Console', Consolas, 'DejaVu Sans Mono', monospace" font-size="56" font-weight="700" letter-spacing="-2"><tspan fill="#000000">pas</tspan><tspan fill="#0a246a">2</tspan><tspan fill="#000000">bcc</tspan></text>
+<text x="236" y="134" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14" font-weight="700" fill="#0a246a">Byte-identical Pascal to Borland C++ 3.1 &amp; 16-bit OMF lowering pipeline</text>
+<text x="236" y="153" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11.5" fill="#404040">Turbo/Borland Pascal &amp; Delphi 1  -&gt;  C89  -&gt;  asmopt  -&gt;  wasm / reach  -&gt;  delphify  -&gt;  NE EXE</text>
+<rect x="236" y="168" width="112" height="24" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="236" y="168" width="112" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="236" y="168" width="1" height="24" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="236" y="191" width="112" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="347" y="168" width="1" height="24" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="237" y="169" width="110" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="237" y="169" width="1" height="22" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="237" y="190" width="110" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="346" y="169" width="1" height="22" fill="#808080" shape-rendering="crispEdges"/>
+<text x="292.0" y="184" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">Turbo / Delphi 1</text>
+<rect x="356" y="168" width="104" height="24" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="356" y="168" width="104" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="356" y="168" width="1" height="24" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="356" y="191" width="104" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="459" y="168" width="1" height="24" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="357" y="169" width="102" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="357" y="169" width="1" height="22" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="357" y="190" width="102" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="458" y="169" width="1" height="22" fill="#808080" shape-rendering="crispEdges"/>
+<text x="408.0" y="184" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">C89 Lowering</text>
+<rect x="468" y="168" width="106" height="24" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="468" y="168" width="106" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="468" y="168" width="1" height="24" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="468" y="191" width="106" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="573" y="168" width="1" height="24" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="469" y="169" width="104" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="469" y="169" width="1" height="22" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="469" y="190" width="104" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="572" y="169" width="1" height="22" fill="#808080" shape-rendering="crispEdges"/>
+<text x="521.0" y="184" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">ASM Optimizer</text>
+<rect x="582" y="168" width="112" height="24" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="582" y="168" width="112" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="582" y="168" width="1" height="24" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="582" y="191" width="112" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="693" y="168" width="1" height="24" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="583" y="169" width="110" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="583" y="169" width="1" height="22" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="583" y="190" width="110" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="692" y="169" width="1" height="22" fill="#808080" shape-rendering="crispEdges"/>
+<text x="638.0" y="184" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">OMF / NE Native</text>
+<rect x="702" y="168" width="108" height="24" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="702" y="168" width="108" height="1" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="702" y="168" width="1" height="24" fill="#ffffff" shape-rendering="crispEdges"/>
+<rect x="702" y="191" width="108" height="1" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="809" y="168" width="1" height="24" fill="#404040" shape-rendering="crispEdges"/>
+<rect x="703" y="169" width="106" height="1" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="703" y="169" width="1" height="22" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<rect x="703" y="190" width="106" height="1" fill="#808080" shape-rendering="crispEdges"/>
+<rect x="808" y="169" width="1" height="22" fill="#808080" shape-rendering="crispEdges"/>
+<text x="756.0" y="184" text-anchor="middle" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="700" fill="#000000">SHA-256 Exact</text>
+  <rect x="16" y="214" width="510" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<path d="M16,231 V214 H526" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M16,231.5 H525.5 V214" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="22" y="226.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">Ready - Standalone 16-bit NE &amp; OMF toolchain (zero rebrew dependency)</text>
+<rect x="528" y="214" width="150" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<path d="M528,231 V214 H678" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M528,231.5 H677.5 V214" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="534" y="226.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">80286 / Win16</text>
+<rect x="680" y="214" width="184" height="18" fill="#d4d0c8" shape-rendering="crispEdges"/>
+<path d="M680,231 V214 H864" fill="none" stroke="#808080" stroke-width="1" shape-rendering="crispEdges"/>
+<path d="M680,231.5 H863.5 V214" fill="none" stroke="#ffffff" stroke-width="1" shape-rendering="crispEdges"/>
+<text x="686" y="226.5" font-family="Tahoma, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#000000">v0.2.0</text>
 </svg>

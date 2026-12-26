@@ -3,85 +3,36 @@
 </p>
 
 <p align="center">
-  <strong>Byte-identical Turbo/Borland Pascal &amp; Delphi 1 -> Borland C++ 3.1 lowering pipeline.</strong><br>
-  Extracted from <a href="https://github.com/maci0/holidaydecomp">holidaydecomp</a>.
+  <strong>Byte-identical Turbo/Borland Pascal &amp; Delphi 1 -&gt; Borland C++ 3.1 lowering pipeline.</strong><br>
+  Extracted from <a href="https://github.com/maci0/holidaydecomp">holidaydecomp</a> &middot;
+  <a href="https://maci0.github.io/pas2bcc/">Project Site</a> (styled with <a href="https://maci0.github.io/win2kcss/">win2kcss</a>)
 </p>
 
 ## Pipeline
 
 ### 1. Build & Verify (`pas2bcc-build`)
 
-```mermaid
-flowchart LR
-    subgraph Inputs["Inputs"]
-        CFG["pas2bcc.toml\n(config.py)"]
-        PAS["Pascal Units\n.PAS / .INC / .DPR"]
-        CSRC["C Sources\narea/name.c\n(sources.py)"]
-        REF["Reference NE EXE\n(ne.py)"]
-    end
-
-    subgraph Lower["Compile & Lower"]
-        FLAT["flatten + plain_types\n+ edition + place_texts\n(filler.py / editions.py)"]
-        PASS["11 C Lowering Passes\n(spell_*)"]
-        BCC["Borland C++ 3.1 -S\n(bcc-asm.sh)"]
-        OPT["asmopt.py\nPeephole Rewriter"]
-        WASM["Open Watcom wasm\n16-bit Assemble"]
-        REACH["reach.py\nWiden Forward Jumps"]
-        DELPH["delphify.py\nOMF Patch"]
-    end
-
-    subgraph Verify["Verify & Integrate"]
-        CAL["callees.py\nReloc & Jump Table Check\n-> symbols.txt"]
-        INT["DCC {$L} /\nfiller.py + link.py /\nsplice"]
-        SHA["SHA-256 vs\nstatus.json"]
-    end
-
-    CFG --> FLAT
-    CSRC --> FLAT
-    PAS --> INT
-    REF --> FLAT
-    FLAT --> PASS --> BCC --> OPT --> WASM
-    WASM -- "jmp > Delphi reach" --> REACH --> WASM
-    WASM -- "converged" --> DELPH
-    DELPH --> CAL
-    REF --> CAL
-    CAL --> INT --> SHA
-```
+<p align="center">
+  <img src="docs/assets/diagram-build.svg" alt="Build and verification pipeline for pas2bcc-build" width="880">
+</p>
 
 ### 2. Pascal -> C89 Conversion (`pas2bcc-convert`)
 
-```mermaid
-flowchart LR
-    PAS["Pascal Tree\n.PAS / .DPR"] --> LEX["pascal.py\nLex & Parse"]
-    LEX --> SEMA["sema.py\nTypes & Scopes"]
-    ORA["oracle.py\nDCC Probe Cache"] <--> SEMA
-    SEMA --> TR["translate.py\nPascal -> C89"]
-    TR --> VEC["convert.py\nchoice_vectors()"]
-    VEC --> PIPE["compile_unit()\nBCC -> asmopt -> wasm -> delphify"]
-    PIPE --> CMP["omf.py\nMask Relocs & Far Calls\nvs Reference Segment"]
-    CMP --> OUT["EXACT / diff / blocked"]
-```
+<p align="center">
+  <img src="docs/assets/diagram-convert.svg" alt="Automatic Pascal to C89 conversion and variant search pipeline" width="880">
+</p>
 
 ### 3. C Lowering Pass Order (`c_build.compile_unit`)
 
-```mermaid
-flowchart LR
-    A["with_texts"] --> B["spell_objects"] --> C["spell_based"] --> D["spell_sums"]
-    D --> E["spell_arms"] --> F["spell_results"] --> G["spell_locals"] --> H["spell_out"]
-    H --> I["spell_cases"] --> J["spell_stores"] --> K["spell_operands"] --> L["spell_cells"]
-    L --> M["32-char ident cap"]
-```
+<p align="center">
+  <img src="docs/assets/diagram-lowering.svg" alt="Fixed 13-step C lowering pass order before Borland C++ 3.1" width="880">
+</p>
 
-### 4. NE Integration Modes
+### 4. NE Executable Integration Modes
 
-```mermaid
-flowchart TD
-    OBJ["OMF Object\n(delphify.py)"] --> Q1{"Unit suffix\n(no SPLICE)?"}
-    Q1 -- "Yes" --> M1["{$L} Direct Link\nswap_unit() -> external + {$L}"]
-    Q1 -- "No" --> Q2{"Top-level, filler-reachable,\nreloc records preserved?"}
-    Q2 -- "Yes" --> M2["Filler + Reloc Link\nfill_unit() + link.py"]
-    Q2 -- "No" --> M3["Raw Splice\nsplice() outside NE relocs"]
-```
+<p align="center">
+  <img src="docs/assets/diagram-integration.svg" alt="NE executable integration decision tree: direct link, filler link, or raw splice" width="880">
+</p>
 
 ## Install & Checks
 
