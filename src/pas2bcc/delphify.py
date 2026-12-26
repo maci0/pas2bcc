@@ -11,6 +11,7 @@ Rewrites:
 - `mov ah, 0` -> `xor ah, ah` when flags are overwritten before any read, jump or label.
 """
 
+import argparse
 import struct
 import sys
 from pathlib import Path
@@ -151,8 +152,12 @@ def _tables(code: bytes) -> set[int]:
     return out
 
 
-def main() -> int:
-    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("input_obj", type=Path, help="16-bit OMF object input")
+    parser.add_argument("output_obj", type=Path, help="rewritten 16-bit OMF object output")
+    args = parser.parse_args(argv)
+    src, dst = args.input_obj, args.output_obj
     records = _records(src.read_bytes())
     code: dict[int, bytearray] = {}
     publics: list[tuple[int, int]] = []

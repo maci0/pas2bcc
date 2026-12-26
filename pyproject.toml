@@ -21,6 +21,13 @@ dev = [
     "ruff",
 ]
 
+[project.scripts]
+pas2bcc-build = "pas2bcc.c_build:main"
+pas2bcc-convert = "pas2bcc.convert:main"
+pas2bcc-asmopt = "pas2bcc.asmopt:main"
+pas2bcc-delphify = "pas2bcc.delphify:main"
+pas2bcc-callees = "pas2bcc.callees:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pas2bcc"]
 

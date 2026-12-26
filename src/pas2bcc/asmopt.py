@@ -22,6 +22,7 @@ SOURCE.C return types drive byte-half liveness at `ret` (`void`: none; byte: AL;
 - Indexing, enclosing frames & idioms: BX -> DI (requires `-r-`, see delphify.py; keeps BX feeding calls like System LongInt div), `shl`/`mov` index, store order, `cwd`/`idiv`/`xchg dx, ax`, `imul` folds, `mov ah, 0` -> `xor ah, ah` (`flags_dead`), `jg`/`jl` swap, `lea di, m; push ss; push di`, `or al, al` -> `cmp al, 0`, LongInt negate (`not dx; neg ax; sbb dx, -1`), `remainder_row`, `frame_array_index`, `frame_array_sum`, `indexed_field_arg`, `value_in_si`, `field_index_first`, `pointer_table_character`, `spilled_element`, `local_reference`, `record_elements`, `table_elements`, `scale_by_six`, `enclosing_frame_kept`, `enclosing_frame_passed`, `enclosing_operand_last`, `enclosing_compare_order`, `enclosing_long_add` (`ENCLOSING_VALUE`).
 """
 
+import argparse
 import itertools
 import functools
 import re
@@ -5285,9 +5286,15 @@ def splice_parts(lines: list[str]) -> list[str]:
     return unshort_jumps(out) if parts else out
 
 
-def main() -> int:
-    lines = significant_names(Path(sys.argv[1]).read_text(encoding="latin-1").splitlines())
-    source = canonical(Path(sys.argv[3]).read_text(encoding="latin-1"))
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("input_asm", type=Path, help="Borland C++ 3.1 -S assembly input")
+    parser.add_argument("output_asm", type=Path, help="rewritten assembly output")
+    parser.add_argument("source_c", type=Path, help="corresponding flattened C source file")
+    parser.add_argument("--splice", action="store_true", help="keep intra-file near calls as SPLICE_* fixups")
+    args = parser.parse_args(argv)
+    lines = significant_names(args.input_asm.read_text(encoding="latin-1").splitlines())
+    source = canonical(args.source_c.read_text(encoding="latin-1"))
     lines = inline_parts(pretested_loops(lines), {name[:IDENT] for name in re.findall(r"^static\b[^;(=]*\b(\w+)\s*\(", source, re.M)})
     results = {name.upper()[:IDENT]: RESULT_HALVES.get(kind, ALL_RESULT) for kind, name in re.findall(
         r"^(\w+)\s+(?:far\s+|near\s+)?pascal\s+(\w+)\s*\(", source, re.M)}
@@ -5393,7 +5400,7 @@ def main() -> int:
     # A far call to a procedure in this file: wasm would shorten it to `push cs; call near`, Delphi keeps the
     # relocated `call far` (9A, then a segment:offset fixup).
     local_far = {m.group(1) for x in out if (m := re.match(r"^(\w+)\tproc\tfar$", x))}
-    if len(sys.argv) > 4 and sys.argv[4] == "--splice":
+    if args.splice:
         # Spliced code lands at Pascal-built addresses: a near call into this file must stay a fixup
         # (kept from the build), not a displacement within this object's own layout.
         local_near = {m.group(1) for x in out if (m := re.match(r"^(\w+)\tproc\tnear$", x))}
@@ -5423,7 +5430,7 @@ def main() -> int:
         out = ["\textrn\tEXCEPTLIST:word"] + ["\textrn\tDONEEXCEPT:far"] * any("DONEEXCEPT" in x for x in out) \
             + [x for x in out if not re.fullmatch(rf"\s*extrn\s+({markers}):far", x, re.I)]
     text = re.sub(r"\b([A-Za-z]\w*?)__(\w+)", r"\1@\2", "\n".join(table_first(out)))
-    Path(sys.argv[2]).write_text(text + "\n", encoding="latin-1")
+    args.output_asm.write_text(text + "\n", encoding="latin-1")
     return 0
 
 
