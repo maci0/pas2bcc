@@ -13,9 +13,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-rebrew = [
-    "rebrew",
-]
 dev = [
     "pytest>=8",
     "ruff",

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from pas2bcc.config import DEFAULT_EDITIONS
-from pas2bcc.ne import load_ne_image, logical_segment_bytes, ne_relocations
+from pas2bcc.ne import TARGET_MASK, load_ne_image, logical_segment_bytes, read_segment_fixups
 from pas2bcc.omf import SEGMENT_TARGET, fixup_targets, mask, mask_far_calls, read_omf
 
 EDITIONS = dict(DEFAULT_EDITIONS)
@@ -174,7 +174,6 @@ def name_conflicts(exe: Path, objects: dict[str, tuple[Path, bytes]], found: dic
     """How many names the C uses, and a line for each that stands for several addresses or for other code than its
     routine's. An address is (kind, a, b): 0 a routine's segment and offset, 1 and 2 an import's module and ordinal or name,
     3 an offset in the data segment."""
-    TARGET_MASK, read_segment_fixups, _ = ne_relocations()
     image = load_ne_image(exe)
     raw: dict[int, bytes] = {}
     pointers: dict[tuple[int, int], tuple[int, int, int]] = {}  # (segment, place of a far pointer) -> what it names

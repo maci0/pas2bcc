@@ -1,13 +1,21 @@
 #!/bin/sh
-# Run inside the Borland C++ 3.1 image: bcc-asm.sh SOURCE.c FLAGS...
+# Run inside the Borland C++ 3.1 container: bcc-asm.sh SOURCE.c FLAGS...
 # Compiles with -S and copies SRC.ASM and the compiler's output back to /work as <stem>.asm and <stem>.log.
 set -eu
-. /usr/local/lib/rebrew/wrapper-common.sh
 src=$1; shift
 sandbox=$(mktemp -d /tmp/bccasm.XXXXXX)
-cp -r /opt/bcc3.1dm/. "$sandbox"/
+trap 'rm -rf "$sandbox"' EXIT
+bcc_root="${BCC_ROOT:-/opt/bcc3.1dm}"
+cp -r "$bcc_root"/. "$sandbox"/
 cp "/work/$src" "$sandbox/SRC.C"
-rebrew_dosbox_run "$sandbox" "set INCLUDE=C:\\INCLUDE
+if [ -f /usr/local/lib/rebrew/wrapper-common.sh ]; then
+    # shellcheck disable=SC1091
+    . /usr/local/lib/rebrew/wrapper-common.sh
+    rebrew_dosbox_run "$sandbox" "set INCLUDE=C:\\INCLUDE
 C:\\BIN\\BCC.EXE -S $* SRC.C > C:\\bccout.txt"
+else
+    printf '%s\r\n' "set INCLUDE=C:\\INCLUDE" "C:\\BIN\\BCC.EXE -S $* SRC.C > C:\\bccout.txt" "exit" > "$sandbox/RUN.BAT"
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy dosbox -noautoexec -c "mount c $sandbox" -c "c:" -c "RUN.BAT" >/dev/null 2>&1
+fi
 cp "$sandbox/BCCOUT.TXT" "/work/${src%.c}.log" 2>/dev/null || true
 cp "$sandbox/SRC.ASM" "/work/${src%.c}.asm"

@@ -104,7 +104,7 @@ from pas2bcc.filler import (
 from pas2bcc.link import Routine, Segment, link_routine, read_symbols
 from pas2bcc.locals import spell_locals
 from pas2bcc.loops import spell_out
-from pas2bcc.ne import load_ne_image, logical_segment_bytes, ne_relocations
+from pas2bcc.ne import load_ne_image, logical_segment_bytes, walk_fixup_chain
 from pas2bcc.objects import spell_objects
 from pas2bcc.omf import LEADING, detached_tables, fixup_targets, listing, mask, mask_far_calls, read_omf, table_places
 from pas2bcc.operands import spell_operands
@@ -299,7 +299,6 @@ def record_keepers(
     original_exe: Path | None = None,
 ) -> set[int]:
     """Filler candidates to keep spliced so DCC still emits every relocation record of the original."""
-    _, _, walk_fixup_chain = ne_relocations()
     exe = original_exe if original_exe is not None else load_config().original_exe
     image = load_ne_image(exe)
     spans: dict[int, list[tuple[int, int, int]]] = {}

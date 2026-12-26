@@ -29,7 +29,7 @@ from pathlib import Path
 from capstone import CS_ARCH_X86, CS_MODE_16, Cs
 
 from pas2bcc.config import DEFAULT_DELPHI_IMAGE
-from pas2bcc.ne import load_ne_image, ne_relocations
+from pas2bcc.ne import NeImage, load_ne_image, read_segment_fixups
 
 DELPHI_IMAGE = DEFAULT_DELPHI_IMAGE
 PROBE_USES = ("WinTypes", "WinProcs", "SysUtils", "Classes", "Graphics", "Controls", "Forms", "StdCtrls",
@@ -180,8 +180,7 @@ def unit_of(answer: object, units: list[tuple[int, int, int, str]]) -> str | Non
     return next((unit for s, o, size, unit in units if s == at[0] and o <= at[1] < o + size), None)
 
 
-def classify(image: object, segment: int, start: int, end: int | None, q: tuple) -> object:
-    _, read_segment_fixups, _ = ne_relocations()
+def classify(image: NeImage, segment: int, start: int, end: int | None, q: tuple) -> object:
     raw = image.seg_bytes(segment - 1)
     fixups = read_segment_fixups(image.data, image.segment_records[segment - 1], raw)
     code = []

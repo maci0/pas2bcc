@@ -19,7 +19,7 @@ flowchart LR
         CFG["pas2bcc.toml\n(config.py)"]
         PAS["Pascal Units\n.PAS / .INC / .DPR"]
         CSRC["C Sources\narea/name.c\n(sources.py)"]
-        REF["Reference NE EXE\n(ne.py / rebrew)"]
+        REF["Reference NE EXE\n(ne.py)"]
     end
 
     subgraph Lower["Compile & Lower per Unit"]
@@ -97,11 +97,7 @@ flowchart TD
 pip install -e ".[dev]"
 ```
 
-For NE executable inspection, relocation verification, and EXE splicing/linking, install the optional `rebrew` extra:
-
-```sh
-pip install -e ".[rebrew,dev]"
-```
+16-bit NE executable inspection, relocation parsing, and EXE linking/splicing are built in (`pas2bcc.ne`) with no external `rebrew` dependency.
 
 ## CLI Entry Points
 

@@ -212,8 +212,8 @@ pip install -e ".[dev]"
 ruff check .
 pytest</code></pre>
       <p>
-        For NE binary inspection and relocation comparison, install the optional
-        <code>rebrew</code> extra: <code>pip install -e ".[rebrew,dev]"</code>.
+        16-bit NE executable inspection, relocation parsing, and EXE linking/splicing
+        are built in (<code>ne.py</code>) with no external <code>rebrew</code> dependency.
         Projects can configure paths, tool images, targets, and editions via
         <code>pas2bcc.toml</code> or <code>PAS2BCC_ROOT</code>.
       </p>
@@ -230,7 +230,7 @@ pytest</code></pre>
           <tr><th>Module</th><th>Role</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td><td>Project config/root discovery, C source indexing, and lazy optional <code>rebrew</code> NE wrappers</td></tr>
+          <tr><td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td><td>Project config/root discovery, C source indexing, and standalone 16-bit NE image/relocation parser</td></tr>
           <tr><td><code>pascal.py</code>, <code>sema.py</code></td><td>Pascal lexer, parser, AST, and semantic analysis</td></tr>
           <tr><td><code>translate.py</code>, <code>convert.py</code></td><td>Pascal → C89 translator and variant-searching driver</td></tr>
           <tr><td><code>asmopt.py</code></td><td>Peephole assembly optimizer matching Borland Pascal / Delphi 1 codegen</td></tr>

@@ -14,7 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from pas2bcc.config import load_config
-from pas2bcc.ne import load_ne_image, ne_relocations
+from pas2bcc.ne import TARGET_MASK, load_ne_image, read_segment_fixups
 from pas2bcc.omf import LEADING, SEGMENT_TARGET, detached_tables, fixup_targets, read_omf, table_places
 from pas2bcc.sources import c_sources
 
@@ -34,7 +34,6 @@ def verify_callees(
     symbols_path: Path,
 ) -> int:
     """Verify compiled SPLICE object relocations and jump tables against `original_exe`."""
-    TARGET_MASK, read_segment_fixups, _ = ne_relocations()
     image = load_ne_image(original_exe)
     calls: dict[tuple[int, int], tuple[int, int, int]] = {}  # (1-based segment, call site) -> (kind, a, b)
     relocated: dict[int, set[int]] = defaultdict(set)  # 1-based segment -> fixed-up locations
