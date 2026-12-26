@@ -551,7 +551,7 @@ end.
     child_text, _ = _translate_unit(tmp_path, sources, "types", "TChild.Draw")
     assert "TBase__Draw(V, Self);" in child_text
     assert "TBase__Refresh(Self);" in child_text
-    assert "Self.text = V + 1;" in child_text
+    assert "((struct TChild *)Self)->text = V + 1;" in child_text
 
     invoke_text, invoke_out = _translate_unit(tmp_path, sources, "use", "Invoke")
     assert "static uint8_t Table[3] = { 1, 2, 3 };" in invoke_text
@@ -755,4 +755,169 @@ end.
     assert "uint8_t Temp2[256];" not in text
     assert "((uint16_t (*)(uint16_t X, uint16_t Y))Lookup)(1, 2)" in text
     assert "MaxLongInt" not in out.externs
+
+
+def test_object_vmt_ctors_dtors_new_dispose_and_untyped_alias(tmp_path: Path) -> None:
+    sources = {
+        "OBJS.PAS": """unit Objs;
+interface
+type
+  TBaseCtrl = object
+    X, Y: Integer;
+    Flag: Byte;
+    procedure Activate; virtual;
+  end;
+  TSubCtrl = object(TBaseCtrl)
+    Extra: Word;
+    procedure Draw(var Slot); virtual;
+    constructor Init(A, B: Integer);
+    destructor Done;
+  end;
+  PSubCtrl = ^TSubCtrl;
+  TChildCtrl = object(TSubCtrl)
+    constructor Init(A, B: Integer);
+    destructor Done;
+  end;
+procedure UseObjects(var RawSlot);
+implementation
+procedure TBaseCtrl.Activate;
+begin
+  Flag := 1;
+end;
+procedure TSubCtrl.Draw(var Slot);
+var
+  Bmp: TBitmap absolute Slot;
+begin
+  Bmp.Free;
+  TBitmap(Slot).Free;
+end;
+constructor TSubCtrl.Init(A, B: Integer);
+begin
+  X := A;
+  Y := B;
+end;
+destructor TSubCtrl.Done;
+begin
+  Extra := 0;
+end;
+constructor TChildCtrl.Init(A, B: Integer);
+begin
+  inherited Init(A, B);
+  Activate;
+end;
+destructor TChildCtrl.Done;
+begin
+  inherited Done;
+end;
+procedure UseObjects(var RawSlot);
+var
+  P: PSubCtrl;
+  S: TSubCtrl;
+  N: ^Integer;
+begin
+  P := New(PSubCtrl, Init(1, 2));
+  P^.Draw(RawSlot);
+  Dispose(P, Done);
+  S.Init(3, 4);
+  S.Done;
+  New(N);
+  Dispose(N);
+end;
+end.
+""",
+    }
+    ctor, cout = _translate_unit(tmp_path, sources, "objs", "TChildCtrl.Init")
+    assert "uint16_t Vmt, void *Self" in ctor
+    assert "if (ObjectInit(5)) {" in ctor
+    assert "TSubCtrl__Init(A, B, (_AX = 0, _AX), Self);" in ctor
+    assert "+ 0x8))(Self);" in ctor
+    assert "return Self;" in ctor
+    assert "uint16_t Vmt;" in cout.structs["TChildCtrl"]
+
+    dtor, _ = _translate_unit(tmp_path, sources, "objs", "TChildCtrl.Done")
+    assert "uint16_t Outermost, void *Self" in dtor
+    assert "TSubCtrl__Done((_AX = 0, _AX), Self);" in dtor
+    assert "ObjectDone(5);" in dtor
+
+    draw, _ = _translate_unit(tmp_path, sources, "objs", "TSubCtrl.Draw")
+    assert "TObject__Free((*(void *(*))Slot));" in draw
+    assert "&(*Slot)" not in draw
+
+    use, _ = _translate_unit(tmp_path, sources, "objs", "UseObjects")
+    assert "TSubCtrl__Init(1, 2, (_AX = (uint16_t)(TSubCtrl_VMT), _AX), 0);" in use
+    assert "+ 0xc))(RawSlot, P);" in use
+    assert "TSubCtrl__Done((_AX = 1, _AX), P);" in use
+    assert "TSubCtrl__Init(3, 4, (_AX = (uint16_t)(TSubCtrl_VMT), _AX), &S);" in use
+    assert "TSubCtrl__Done((_AX = 0, _AX), &S);" in use
+    assert "N = GetMem(0x2);" in use
+    assert "FreeMem(*(TObject *)&N, 0x2);" in use
+
+
+def test_delphi_strings_list_rtti_exceptions_defaults_and_events(tmp_path: Path) -> None:
+    sources = {
+        "D6DEMO.PAS": """unit D6Demo;
+interface
+type
+  TNotify = procedure(Sender: TObject) of object;
+  TMain = class(TForm)
+    OnDone: TNotify;
+    procedure Handler(Sender: TObject);
+    procedure Demo(Obj: TObject; Items: array of Integer);
+  end;
+procedure WithDefault(A: Integer; B: Integer = 9);
+implementation
+procedure WithDefault(A: Integer; B: Integer);
+begin
+end;
+procedure TMain.Handler(Sender: TObject);
+begin
+end;
+procedure TMain.Demo(Obj: TObject; Items: array of Integer);
+var
+  SL: TStringList;
+  L: TList;
+  S: string;
+  R, R1, R2: TRect;
+  N: Integer;
+begin
+  WithDefault(1);
+  Application.OnActivate := Handler;
+  OnDone := Handler;
+  OnDone := nil;
+  SL := TStringList.Create;
+  N := SL.Count + SL.Add(Trim(S)) + SL.IndexOf(S);
+  SL.Clear;
+  L := TList.Create;
+  N := L.Count + L.Add(Obj) + L.Remove(Obj);
+  L.Clear;
+  SetLength(S, 5);
+  N := Low(Items) + High(Items) + MulDiv(1, 2, 3);
+  if IntersectRect(R, R1, R2) and (Obj is TMain) then
+    (Obj as TMain).Handler(Obj);
+  try
+    if N < 0 then
+      raise Exception.Create;
+  except
+    on E: Exception do
+      raise;
+  end;
+end;
+end.
+""",
+    }
+    text, _ = _translate_unit(tmp_path, sources, "d6demo", "TMain.Demo")
+    assert "WithDefault(1, 9);" in text
+    assert "+ 149)).Code = (void *)TMain__Handler;" in text
+    assert "->ondone.Code = (void *)TMain__Handler;" in text
+    assert "->ondone.Code = 0;" in text
+    assert "TStrings__GetCount(SL)" in text and "TStrings__Add(" in text and "TStrings__Clear(SL);" in text
+    assert "TList__GetCount(L)" in text and "TList__Add(Obj, L)" in text and "TList__Remove(Obj, L)" in text
+    assert "S[0] = (uint8_t)5;" in text
+    assert "Items_High" in text and "MulDiv(1, 2, 3)" in text
+    assert "IntersectRect(&R, &R1, &R2)" in text
+    assert "TObject__InheritsFrom(Obj, TMain_VMT)" in text
+    assert "TMain__Handler(Obj, TObject__AsClass(Obj, TMain_VMT));" in text
+    assert "SysRaise(" in text and "SysReRaise();" in text
+    assert "void *E = ExceptObject;" in text
+
 

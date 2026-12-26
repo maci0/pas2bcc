@@ -30,6 +30,8 @@ class Type:
     of_object: bool = False  # method pointer
     header: Header | None = None  # procedural type
     members: list = field(default_factory=list)  # unresolved class member decls
+    vmt_offset: int | None = None  # byte offset of near VMT word in a static `object`
+    vmt_slots: dict[str, int] = field(default_factory=dict)  # lowercased virtual method -> VMT byte offset
 
     def __repr__(self) -> str:
         return f"Type({self.kind}{':' + self.name if self.name else ''}, {self.size})"
@@ -241,6 +243,11 @@ class Program:
                     continue  # a method body: reached through its class
                 key = header.name.lower()
                 if key in scope and isinstance(d, Routine):
+                    prev = scope[key].value
+                    if isinstance(prev, Header) and len(prev.params) == len(d.header.params):
+                        for old_p, new_p in zip(prev.params, d.header.params):
+                            if new_p.default is None and old_p.default is not None:
+                                new_p.default = old_p.default
                     scope[key].value = d  # the body of an interface or forward header
                     continue
                 entries.append(Symbol("routine", header.name, unit, value=d))
@@ -348,6 +355,9 @@ class Program:
                     t.fields.update(t.parent.fields)
                     t.methods.update(t.parent.methods)
                     t.properties.update(t.parent.properties)
+                    if t.is_object:
+                        t.vmt_offset = t.parent.vmt_offset
+                        t.vmt_slots = dict(t.parent.vmt_slots)
                 else:  # an external (VCL) parent: oracle, explicit override, or built-in Delphi 1 VCL size
                     size = self.oracle.get(("instance", t.parent.name)) if self.oracle is not None else None
                     if not isinstance(size, int):
@@ -358,17 +368,29 @@ class Program:
                 base = 4  # TObject: the VMT pointer
             fields = [m for m in t.members if isinstance(m, tuple) and m[0] == "field"]
             if base >= 0:
-                t.lo = self.layout(unit, [(m[1], m[2]) for m in fields], scope, t.fields, base)
+                t.lo = self.layout(unit, [(m[1], m[2]) for m in fields], scope, t.fields, base, packed=t.is_object)
             else:
                 t.lo = -1
                 t.fields.update({n.lower(): (None, self.type_of(unit, m[2], scope)) for m in fields for n in m[1]})
             owner = t.name
+            has_vmt_trigger = False
+            next_slot = (max(t.vmt_slots.values()) + 4) if t.vmt_slots else 0x08
             for m in t.members:
                 if isinstance(m, Header):
-                    t.methods[m.name.lower()] = (m, owner)
+                    mkey = m.name.lower()
+                    t.methods[mkey] = (m, owner)
+                    is_virt = any(d in ("virtual", "dynamic", "override") for d in m.directives)
+                    if t.is_object and (is_virt or m.kind == "constructor"):
+                        has_vmt_trigger = True
+                    if t.is_object and is_virt and mkey not in t.vmt_slots:
+                        t.vmt_slots[mkey] = next_slot
+                        next_slot += 4
                 elif m[0] == "property":
                     t.properties[m[1].lower()] = (m[2], m[3], owner)
             if t.is_object:
+                if t.vmt_offset is None and has_vmt_trigger:
+                    t.vmt_offset = t.lo
+                    t.lo += 2
                 t.size = t.lo
         for t, unit, scope in self.classes[self.laid_classes:]:
             lay(t, unit, scope)
