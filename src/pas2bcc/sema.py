@@ -84,6 +84,22 @@ BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "mrretry": (4, WORD), "mrignore": (5, WORD), "mryes": (6, WORD), "mrno": (7, WORD), "mrall": (8, WORD),
 }
 EXTERNAL_CLASS_SIZE = 4  # a class variable is a far pointer
+# Delphi 1 VCL instance sizes (verified via DCC oracle); oracle/external_sizes override when present
+VCL_INSTANCE_SIZES: dict[str, int] = {
+    "tobject": 4,
+    "tpersistent": 4,
+    "tstrings": 6,
+    "tlist": 12,
+    "exception": 12,
+    "tcomponent": 26,
+    "tstringlist": 28,
+    "ttimer": 40,
+    "tcontrol": 138,
+    "timage": 150,
+    "twincontrol": 216,
+    "tedit": 236,
+    "tform": 380,
+}
 
 
 def align(offset: int, t: Type) -> int:
@@ -110,9 +126,11 @@ class Program:
         defines: frozenset[str] = frozenset(),
         oracle=None,
         entry_dpr: str | Path | None = None,
+        external_sizes: dict[str, int] | None = None,
     ) -> None:
-        """Load units from `directory` (`oracle` resolves external parent sizes; `entry_dpr` defaults to unique `*.DPR`, `HOLIDAY.DPR`, or all `*.PAS`)."""
+        """Load units from `directory` (`oracle`/`external_sizes` resolve external parent sizes; `entry_dpr` defaults to unique `*.DPR`, `HOLIDAY.DPR`, or all `*.PAS`)."""
         self.oracle = oracle
+        self.external_sizes = {k.lower(): v for k, v in (external_sizes or {}).items()}
         self.units: dict[str, Unit] = {}
         self.pending: list = []  # (pointer type, unit, target node, scope): resolved after a section
         self.classes: list = []  # (class type, unit, scope): laid out after all units are declared
@@ -279,8 +297,11 @@ class Program:
                     t.fields.update(t.parent.fields)
                     t.methods.update(t.parent.methods)
                     t.properties.update(t.parent.properties)
-                else:  # an external (VCL) parent: its instance size from the oracle, -1 when unknown
+                else:  # an external (VCL) parent: oracle, explicit override, or built-in Delphi 1 VCL size
                     size = self.oracle.get(("instance", t.parent.name)) if self.oracle is not None else None
+                    if not isinstance(size, int):
+                        key = t.parent.name.lower()
+                        size = self.external_sizes.get(key, VCL_INSTANCE_SIZES.get(key))
                     base = size if isinstance(size, int) else -1
             elif not t.is_object:
                 base = 4  # TObject: the VMT pointer

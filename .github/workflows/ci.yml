@@ -22,5 +22,5 @@ jobs:
       - run: pip install -e ".[dev]" ty
       - run: ruff check .
       - run: shellcheck src/pas2bcc/*.sh
-      - run: ty check --exclude src/pas2bcc/asmopt.py src/pas2bcc
+      - run: ty check src/pas2bcc
       - run: pytest -q

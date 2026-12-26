@@ -564,3 +564,95 @@ end.
 
     caller_text, _ = _translate_unit(tmp_path, sources, "use", "Caller")
     assert "Invoke((void *)Worker, Pt, 0, 1, 7);" in caller_text
+
+
+def test_vcl_parents_ctors_nested_and_arity_guards(tmp_path: Path) -> None:
+    src = {
+        "VCLDEMO.PAS": """unit VclDemo;
+interface
+type
+  TMyForm = class(TForm)
+    Img: TImage;
+    Tmr: TTimer;
+    Mp: TMediaPlayer;
+    Flag: Byte;
+    constructor Create(X: Integer);
+    destructor Destroy;
+    procedure Work;
+  end;
+  TCustom = class(TCustomParent)
+    Val: Word;
+    procedure SetVal(V: Word);
+  end;
+  TRec = object
+    procedure Ping;
+  end;
+implementation
+constructor TMyForm.Create(X: Integer);
+begin
+  Flag := X;
+end;
+destructor TMyForm.Destroy;
+begin
+  Img.Free;
+end;
+procedure TMyForm.Work;
+var
+  R: TRec;
+  P: Pointer;
+  N: LongInt;
+  procedure Helper(A: Integer);
+  begin
+  end;
+begin
+  Helper(Img.Width + Tmr.Interval);
+  Img.Refresh;
+  Tmr.Enabled := False;
+  N := Tmr.Tag + Mp.Position;
+  Mp.Stop;
+  Self.Hide;
+  with R do Ping;
+end;
+procedure TCustom.SetVal(V: Word);
+begin
+  Val := V;
+end;
+procedure TRec.Ping;
+begin
+end;
+end.
+""",
+    }
+    for fname, content in src.items():
+        (tmp_path / fname).write_text(content, encoding="latin-1")
+    p = Program(tmp_path, external_sizes={"TCustomParent": 16})
+
+    def tr_one(name: str):
+        out = Output()
+        r = next(d for d in p.units["vcldemo"].implementation if isinstance(d, Routine) and d.header.name == name)
+        return Translator(p, "vcldemo", r, out, lambda _s: True).translate(), out
+
+    ctor, _ = tr_one("TMyForm.Create")
+    assert "void * TMyForm__Create(int X, uint8_t Alloc, void *Self)" in ctor
+    assert "return Self;" in ctor
+
+    dtor, _ = tr_one("TMyForm.Destroy")
+    assert "void TMyForm__Destroy(uint8_t Free, void *Self)" in dtor
+    assert "TObject__Free(" in dtor
+
+    work, out = tr_one("TMyForm.Work")
+    assert "Helper(" in work and ", _BP);" in work
+    assert "extern void NEAR Helper(int A, uint16_t Enclosing);" in out.externs["Helper"]
+    assert "TControl__Refresh(" in work
+    assert "TMediaPlayer__Stop(" in work
+    assert "TForm__Hide(Self);" in work
+    assert "TRec__Ping(&R);" in work
+
+    custom, cout = tr_one("TCustom.SetVal")
+    assert "uint8_t Pad0[16]; uint16_t val;" in cout.structs["TCustom"]
+    assert "((struct TCustom *)Self)->val = V;" in custom
+
+    # 1-arg FreeMem (Delphi 2+) raises Unsupported cleanly rather than IndexError
+    r_bad = parse("unit B; interface implementation procedure P(X: Pointer); begin FreeMem(X); end; end.")
+    with pytest.raises(Unsupported, match="FreeMem without size"):
+        Translator(p, "vcldemo", routines(r_bad)[0], Output(), lambda _s: True).translate()

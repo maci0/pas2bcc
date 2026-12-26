@@ -164,6 +164,7 @@ def verify_callees(
         print(f"alias {('', 'import ', 'import name ', 'DS:')[kind]}{a:04X}:{b:04X}: {', '.join(sorted(names))}")
     print(f"{len(aliases)} targets reached under more than one name")
     if not conflicts:  # the link step's name -> target table: kind (0 internal, 1/2 import, 3 DS offset), a, b
+        symbols_path.parent.mkdir(parents=True, exist_ok=True)
         symbols_path.write_text("".join(f"{callee} {kind} {a:#x} {b:#x}\n" for callee, targets in sorted(seen.items())
                                         for kind, a, b in targets), encoding="latin-1")
     print(f"{len(seen)} callee names, {sum(len(t) for t in seen.values())} targets, "
@@ -182,11 +183,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--symbols", type=Path, help="output path for symbols.txt")
     args = parser.parse_args(argv)
     cfg = load_config(args.root)
+    work_dir = args.work or cfg.work_dir
+    symbols_path = args.symbols or (work_dir / "symbols.txt" if args.work else cfg.symbols_path)
     return verify_callees(
         original_exe=args.original or cfg.original_exe,
         c_root=args.c_root or cfg.c_root,
-        work_dir=args.work or cfg.work_dir,
-        symbols_path=args.symbols or cfg.symbols_path,
+        work_dir=work_dir,
+        symbols_path=symbols_path,
     )
 
 

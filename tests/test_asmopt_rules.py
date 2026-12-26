@@ -1439,3 +1439,14 @@ def test_pretested_loops_keeps_shared_exit_label() -> None:
     out = asmopt.pretested_loops(lines)
     assert "@1@338:" in out
     assert "@1@170o:" in out
+
+
+def test_long_right_first_accepts_ax_condition_test() -> None:
+    lines = code(
+        "push word ptr [bp-2]; push word ptr [bp-4]; "
+        "push word ptr [bp-6]; push word ptr [bp-8]; "
+        "call far ptr LONG_LESS; or ax,ax; je @1@9; ret ; @1@9:; ret "
+    )
+    out = asmopt.long_right_first(lines)
+    assert any("cmp\tdx,word ptr [bp-2]" in x for x in out)
+    assert any("cmp\tax,word ptr [bp-4]" in x for x in out)
