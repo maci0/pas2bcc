@@ -7,6 +7,7 @@
   <meta name="description" content="Convert Turbo/Borland Pascal and Delphi 1 source into C89 that compiles through Borland C++ 3.1 to byte-identical 16-bit OMF and NE output.">
   <link rel="icon" type="image/svg+xml" href="vendor/win2kcss/icons/program.svg">
   <link rel="stylesheet" href="vendor/win2kcss/win2k.min.css">
+  <link rel="stylesheet" href="vendor/win2kcss/dark.min.css">
   <script type="module" src="vendor/win2kcss/auto.min.js"></script>
   <style>
     html, body {
@@ -63,7 +64,7 @@
       flex-direction: column;
       gap: 10px;
     }
-    .modules-list td {
+    .modules-list :is(td, th[scope="row"]) {
       padding-block: 3px;
       vertical-align: top;
     }
@@ -71,7 +72,7 @@
       margin: 6px 0 0;
       line-height: 1.45;
     }
-    #contrast-toggle {
+    #dark-toggle {
       margin-inline-start: auto;
     }
   </style>
@@ -103,6 +104,9 @@
       <a class="win2k-tool" href="https://maci0.github.io/win2kcss/">
         <img src="vendor/win2kcss/icons/logo.svg" width="16" height="16" alt=""> Built with win2kcss
       </a>
+      <button type="button" class="win2k-tool" id="dark-toggle" aria-pressed="false" data-tooltip="Toggle win2kcss dark color scheme">
+        <img src="vendor/win2kcss/icons/display.svg" width="16" height="16" alt=""> Dark
+      </button>
       <button type="button" class="win2k-tool" id="contrast-toggle" aria-pressed="false" data-tooltip="Toggle win2kcss accessible high-contrast mode">
         <img src="vendor/win2kcss/icons/accessibility.svg" width="16" height="16" alt=""> High Contrast
       </button>
@@ -210,32 +214,32 @@ C:\&gt; pytest -q
               </thead>
               <tbody>
                 <tr>
-                  <td>1. Config &amp; NE</td>
+                  <th scope="row">1. Config &amp; NE</th>
                   <td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td>
                   <td>Root discovery, <code>pas2bcc.toml</code> config, C unit indexing, standalone 16-bit NE image &amp; relocation parser</td>
                 </tr>
                 <tr>
-                  <td>2. Parse &amp; Analyze</td>
+                  <th scope="row">2. Parse &amp; Analyze</th>
                   <td><code>pascal.py</code>, <code>sema.py</code></td>
                   <td>Delphi 1 Pascal lexer, parser, AST, and <code>{$A+}</code> type/scope layout</td>
                 </tr>
                 <tr>
-                  <td>3. Translate</td>
+                  <th scope="row">3. Translate</th>
                   <td><code>translate.py</code>, <code>convert.py</code></td>
                   <td>Pascal -&gt; C89 translator and variant-searching driver</td>
                 </tr>
                 <tr>
-                  <td>4. C Lowering</td>
+                  <th scope="row">4. C Lowering</th>
                   <td><code>objects.py</code>, <code>based.py</code>, <code>sums.py</code>, <code>arms.py</code>, <code>results.py</code>, <code>locals.py</code>, <code>loops.py</code>, <code>cases.py</code>, <code>stores.py</code>, <code>operands.py</code>, <code>cells.py</code></td>
                   <td>11 source-to-source passes shaping Borland C89 into Delphi 1 evaluation order and frame layout</td>
                 </tr>
                 <tr>
-                  <td>5. Build &amp; OMF</td>
+                  <th scope="row">5. Build &amp; OMF</th>
                   <td><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
                   <td>Unit rewriting, compilation orchestration, peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
                 </tr>
                 <tr>
-                  <td>6. Verify</td>
+                  <th scope="row">6. Verify</th>
                   <td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td>
                   <td>Multi-edition matching, relocation/jump-table verification, and DCC probe oracle</td>
                 </tr>
@@ -292,11 +296,15 @@ defines = ["ENGLISH", "SPLICE"]</pre>
   </section>
 
   <script>
-    const btn = document.getElementById("contrast-toggle");
-    btn.addEventListener("click", () => {
-      const on = document.documentElement.classList.toggle("win2k-accessible");
-      btn.setAttribute("aria-pressed", String(on));
-    });
+    const bindToggle = (id, cls) => {
+      const btn = document.getElementById(id);
+      btn.addEventListener("click", () => {
+        const on = document.documentElement.classList.toggle(cls);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    };
+    bindToggle("dark-toggle", "win2k-dark");
+    bindToggle("contrast-toggle", "win2k-accessible");
   </script>
 </body>
 </html>
