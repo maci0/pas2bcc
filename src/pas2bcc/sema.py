@@ -57,7 +57,9 @@ BUILTINS = {
     "real": builtin("real", 6, name="Real"), "single": builtin("real", 4, name="Single"),
     "double": builtin("real", 8, name="Double"), "extended": builtin("real", 10, name="Extended"),
     "comp": builtin("real", 8, name="Comp"), "tdatetime": builtin("real", 8, name="TDateTime"),
-    "text": Type("file", 256, name="Text"), "shortstring": STRING, "ansistring": STRING,
+    "text": Type("file", 256, name="Text"), "textfile": Type("file", 256, name="Text"),
+    "shortstring": STRING, "ansistring": STRING,
+    "pstring": Type("pointer", 4, target=STRING, name="PString"),
     # WinTypes/Win32 handles and VCL scalars the tree uses without declaring
     "dword": builtin("int", 4, False, "DWORD"), "longword": builtin("int", 4, False, "LongWord"),
     "tcolorref": builtin("int", 4, False, "TColorRef"), "hresult": LONGINT,
@@ -71,7 +73,23 @@ BUILTINS = {
     "trect": Type("record", 8, name="TRect", fields={"left": (0, INTEGER), "top": (2, INTEGER),
                                                   "right": (4, INTEGER), "bottom": (6, INTEGER)}),
     "tmethod": Type("record", 8, name="TMethod", fields={"code": (0, POINTER), "data": (4, POINTER)}),
+    "tsearchrec": Type("record", 44, name="TSearchRec", fields={
+        "fill": (0, Type("array", 21, target=BYTE, lo=0, hi=20)),
+        "attr": (21, BYTE),
+        "time": (22, LONGINT),
+        "size": (26, LONGINT),
+        "name": (30, Type("string", 13, hi=12)),
+    }),
+    # Standard VCL class types (used in typecasts and class-method calls when VCL units aren't parsed)
+    **{n.lower(): Type("external", 4, name=n) for n in (
+        "TObject", "TPersistent", "TComponent", "TControl", "TWinControl", "TForm",
+        "TImage", "TTimer", "TMediaPlayer", "TBitmap", "TCanvas", "TPicture",
+        "TPanel", "TEdit", "TButton", "TLabel", "TSpeedButton", "TList",
+        "TStrings", "TStringList", "TStream", "TFileStream", "TMemoryStream",
+        "TThread", "TApplication", "TScreen", "Exception",
+    )},
 }
+BUILTINS["ppoint"] = Type("pointer", 4, target=BUILTINS["tpoint"], name="PPoint")
 BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "mbleft": (0, BUILTINS["tmousebutton"]),
     "mbright": (1, BUILTINS["tmousebutton"]),
@@ -82,6 +100,27 @@ BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "cafree": (2, BUILTINS["tcloseaction"]), "caminimize": (3, BUILTINS["tcloseaction"]),
     "mrnone": (0, WORD), "mrok": (1, WORD), "mrcancel": (2, WORD), "mrabort": (3, WORD),
     "mrretry": (4, WORD), "mrignore": (5, WORD), "mryes": (6, WORD), "mrno": (7, WORD), "mrall": (8, WORD),
+    # Win16/Win32 virtual key codes, raster ops, and VCL constants (win16.h / vcl.h)
+    "vk_back": (8, WORD), "vk_tab": (9, WORD), "vk_return": (13, WORD), "vk_shift": (16, WORD),
+    "vk_control": (17, WORD), "vk_menu": (18, WORD), "vk_pause": (19, WORD), "vk_escape": (27, WORD),
+    "vk_space": (32, WORD), "vk_prior": (33, WORD), "vk_next": (34, WORD), "vk_end": (35, WORD),
+    "vk_home": (36, WORD), "vk_left": (37, WORD), "vk_up": (38, WORD), "vk_right": (39, WORD),
+    "vk_down": (40, WORD), "vk_insert": (45, WORD), "vk_delete": (46, WORD),
+    "vk_numpad0": (96, WORD), "vk_numpad1": (97, WORD), "vk_numpad2": (98, WORD), "vk_numpad3": (99, WORD),
+    "vk_numpad4": (100, WORD), "vk_numpad5": (101, WORD), "vk_numpad6": (102, WORD), "vk_numpad7": (103, WORD),
+    "vk_numpad8": (104, WORD), "vk_numpad9": (105, WORD), "vk_add": (107, WORD), "vk_subtract": (109, WORD),
+    "vk_decimal": (110, WORD),
+    **{f"vk_f{k}": (111 + k, WORD) for k in range(1, 13)},
+    "srccopy": (0x00CC0020, LONGINT), "srcand": (0x008800C6, LONGINT),
+    "srcinvert": (0x00660046, LONGINT), "srcpaint": (0x00EE0086, LONGINT), "blackness": (0x00000042, LONGINT),
+    "mb_ok": (0, WORD), "coloroncolor": (3, INTEGER),
+    "crdefault": (0, INTEGER), "crhourglass": (-11, INTEGER), "crnodrop": (-12, INTEGER), "wsnormal": (0, BYTE),
+    "mtwarning": (0, BYTE), "mterror": (1, BYTE), "mtinformation": (2, BYTE), "mtconfirmation": (3, BYTE),
+    "mbyes": (0, BYTE), "mbno": (1, BYTE), "mbok": (2, BYTE), "mbcancel": (3, BYTE),
+    "mpstopped": (1, BYTE), "invalid_socket": (-1, LONGINT),
+    "maxint": (32767, INTEGER), "maxlongint": (2147483647, LONGINT),
+    "faanyfile": (0x3F, WORD), "fadirectory": (0x10, WORD), "fahidden": (0x02, WORD),
+    "fareadonly": (0x01, WORD), "fasysfile": (0x04, WORD), "faarchive": (0x20, WORD),
 }
 EXTERNAL_CLASS_SIZE = 4  # a class variable is a far pointer
 # Delphi 1 VCL instance sizes (verified via DCC oracle); oracle/external_sizes override when present
@@ -209,7 +248,19 @@ class Program:
                 entries.append(Symbol("const" if d[2] is None else "var", d[1], unit,
                                       type=self.type_of(unit, d[2], scope) if d[2] is not None else None, value=d[3]))
             elif d[0] == "type":
-                t = self.type_of(unit, d[2], scope, d[1])
+                existing = scope.get(d[1].lower())
+                if isinstance(d[2], tuple) and d[2][0] == "class" and existing is not None \
+                        and existing.kind == "type" and existing.type is not None \
+                        and existing.type.kind == "class" and not existing.type.members and existing.type.parent is None:
+                    # Complete a forward class declaration in place so earlier references see its fields/methods.
+                    t = existing.type
+                    t.size = 0 if d[2][3] == "object" else 4
+                    t.is_object = d[2][3] == "object"
+                    t.parent = self.named(unit, d[2][1], scope) if d[2][1] else None
+                    t.members = d[2][2]
+                    self.classes.append((t, unit, scope))
+                else:
+                    t = self.type_of(unit, d[2], scope, d[1])
                 entries.append(Symbol("type", d[1], unit, type=t))
                 if t.kind == "enum" and isinstance(d[2], tuple) and d[2][0] == "enum":
                     for i, member in enumerate(d[2][1]):

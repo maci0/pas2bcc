@@ -1450,3 +1450,30 @@ def test_long_right_first_accepts_ax_condition_test() -> None:
     out = asmopt.long_right_first(lines)
     assert any("cmp\tdx,word ptr [bp-2]" in x for x in out)
     assert any("cmp\tax,word ptr [bp-4]" in x for x in out)
+    zext = code(
+        "push word ptr [bp-2]; push word ptr [bp-4]; "
+        "push word ptr [bp-6]; push word ptr [bp-8]; "
+        "call far ptr LONG_EQUAL; xor ah,ah; or ax,ax; jne @1@9; ret ; @1@9:; ret "
+    )
+    out2 = asmopt.long_right_first(zext)
+    assert any("cmp\tdx,word ptr [bp-2]" in x for x in out2)
+    assert not any("xor\tah,ah" in x for x in out2)
+
+
+def test_byte_indexed_sum_restores_unmatched_markers() -> None:
+    out = asmopt.byte_indexed_sum(code("mov bx,byte ptr es:[bx+20]; mov di,byte ptr es:[di+20]; ret "))
+    assert out == code(
+        "mov bl,byte ptr es:[bx+20]; mov bh,0; "
+        "push ax; mov al,byte ptr es:[di+20]; mov ah,0; mov di,ax; pop ax; ret "
+    )
+
+
+def test_string_result_reuse_handles_hoisted_read_file_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(asmopt, "FILE_STAYS", {"READINTEGER"})
+    one = (
+        "push ss; lea di,word ptr [bp-256]; push ss; push di; call far ptr READINTEGER; "
+        "mov word ptr [bp-4],ax; lea ax,word ptr [bp-256]; push ax; call far ptr READEND; "
+    )
+    out = asmopt.string_result_reuse(code(one + one + "ret "))
+    expected_one = "lea di,word ptr [bp-256]; push ss; push di; call far ptr READINTEGER; mov word ptr [bp-4],ax; call far ptr READEND; "
+    assert out == code(expected_one + expected_one + "ret ")

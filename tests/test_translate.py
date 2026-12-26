@@ -656,3 +656,103 @@ end.
     r_bad = parse("unit B; interface implementation procedure P(X: Pointer); begin FreeMem(X); end; end.")
     with pytest.raises(Unsupported, match="FreeMem without size"):
         Translator(p, "vcldemo", routines(r_bad)[0], Output(), lambda _s: True).translate()
+
+
+def test_forward_class_vcl_setters_with_and_win_apis(tmp_path: Path) -> None:
+    sources = {
+        "DEMO.PAS": """unit Demo;
+interface
+type
+  TFwdForm = class;
+  THolder = record
+    Form: TFwdForm;
+    Bmp: TBitmap;
+    Count: Integer;
+  end;
+  PHolder = ^THolder;
+  TEntry = class
+    Value: Integer;
+  end;
+  TAtlasFn = function(X, Y: Word): Word;
+  TSmallBits = set of 0..7;
+  TFwdForm = class(TForm)
+    Img: TImage;
+    Tmr: TTimer;
+    Mp: TMediaPlayer;
+    procedure Run(H: PHolder; Lookup: TAtlasFn; Mask: Byte);
+  end;
+implementation
+const
+  Dot = '.';
+procedure TakePtr(P: Pointer); begin end;
+procedure TFwdForm.Run(H: PHolder; Lookup: TAtlasFn; Mask: Byte);
+var
+  B: TBitmap;
+  E: TEntry;
+  Sr: TSearchRec;
+  F: TextFile;
+  S, OutS: string;
+  Pt: TPoint;
+  N: LongInt;
+begin
+  B := TBitmap.Create;
+  B.LoadFromFile(S + '.bmp');
+  B.Width := 32;
+  N := B.Height + MaxLongInt + Lookup(1, 2);
+  E := TEntry.Create;
+  E.Free;
+  with Img do
+  begin
+    Left := 10;
+    Width := 64;
+    Canvas.Draw(0, 0, B);
+  end;
+  with H^ do
+  begin
+    N := N + Count;
+    TakePtr(@Count);
+    Form.Show;
+  end;
+  Screen.Cursor := crNoDrop;
+  Application.ProcessMessages;
+  GetCursorPos(PPoint(@Pt)^);
+  WinProcs.BitBlt(Img.Canvas.Handle, 0, 0, 16, 16, B.Canvas.Handle, 0, 0, WinTypes.SRCCOPY);
+  if 3 in TSmallBits(Mask) then
+    Close;
+  if S <> IntToStr(N) + 'px' then
+    OutS := Dot;
+  AssignFile(F, S + 'a.dat');
+  Reset(F);
+  CloseFile(F);
+  if FindFirst('*.*', faAnyFile, Sr) = 0 then
+  begin
+    FindNext(Sr);
+    FindClose(Sr);
+  end;
+end;
+end.
+""",
+    }
+    text, out = _translate_unit(tmp_path, sources, "demo", "TFwdForm.Run")
+    assert "TBitmap__Create((_AL = 1, _AL), TBitmap_VMT)" in text
+    assert "+ 0x30))(" in text
+    assert "+ 0x28))(0x20, B);" in text
+    assert "+ 0x18))(B)" in text
+    assert "TObject__Create((_AL = 1, _AL), TEntry_VMT)" in text
+    assert "TControl__SetLeft(0xA," in text
+    assert "TControl__SetWidth(0x40," in text
+    assert "TCanvas__Draw(0, 0, B, TImage__GetCanvas(" in text
+    assert "TForm__Show(" in text
+    assert "TScreen__SetCursor(-12, Screen);" in text
+    assert "TApplication__ProcessMessages(Application);" in text
+    assert "BitBlt(TCanvas__GetHandle(TImage__GetCanvas(" in text
+    assert "0xcc0020)" in text
+    assert "(((uint8_t)(Mask)) & 8) != 0" in text
+    assert "TForm__Close(Self);" in text
+    assert "AssignText(F," in text and "ResetText(F);" in text and "CloseText(F);" in text
+    assert "FindFirst(" in text and "FindNext(&Sr)" in text and "FindClose(&Sr)" in text
+    assert "uint8_t Temp1[256];" in text
+    assert "uint8_t Temp2[256];" not in text
+    assert "((uint16_t (*)(uint16_t X, uint16_t Y))Lookup)(1, 2)" in text
+    assert "MaxLongInt" not in out.externs
+

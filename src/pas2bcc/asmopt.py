@@ -2180,7 +2180,8 @@ def long_right_first(lines: list[str]) -> list[str]:
             if (p1 := parse(out[i + 1])) and p1[0] == "mov" and p1[1][1] == "al":  # kept in a Boolean
                 yes, end = f"@compare@{next(UNCROSS_LABELS)}", f"@compare@{next(UNCROSS_LABELS)}"
                 out[i + 1:i + 1] = ["\tor\tal,al", f"\tjne\tshort {yes}", "\tmov\tal,0", f"\tjmp\tshort {end}", f"{yes}:", "\tmov\tal,1", f"{end}:"]
-            test, jump = parse(out[i + 1]), parse(out[i + 2])
+            skip = 1 if i + 3 < len(out) and parse(out[i + 1]) in (("xor", ["ah", "ah"]), ("mov", ["ah", "0"])) else 0
+            test, jump = parse(out[i + 1 + skip]), parse(out[i + 2 + skip])
             if test not in (("or", ["al", "al"]), ("cmp", ["al", "0"]), ("or", ["ax", "ax"]), ("cmp", ["ax", "0"])) \
                     or jump is None or jump[0] not in ("je", "jne"):
                 raise ValueError(f"{name}: not a condition: {out[i + 1:i + 4]}")
@@ -2191,7 +2192,7 @@ def long_right_first(lines: list[str]) -> list[str]:
             else:
                 holds, fails, *lows = LONG_CONDITIONS[name]
                 high, low = [f"\t{holds}\t{true}", f"\t{fails}\t{false}"], lows[jump[0] == "je"]
-            out[k - 1:i + 3] = [*between, *load, f"\tcmp\tdx,{right[1]}", *high, f"\tcmp\tax,{right[0]}", f"\t{low}\t{target}", f"{here}:"]
+            out[k - 1:i + 3 + skip] = [*between, *load, f"\tcmp\tdx,{right[1]}", *high, f"\tcmp\tax,{right[0]}", f"\t{low}\t{target}", f"{here}:"]
             i = k - 1
             continue
         action = [f"\t{op[0]}\tax,{right[0]}", "\tdb\t1Bh,0D3h" if (op[1], right[1]) == ("sbb", "bx") else f"\t{op[1]}\tdx,{right[1]}"] if isinstance(op, tuple) else [f"\tcall\tfar ptr {op}"]
@@ -4155,7 +4156,16 @@ def byte_indexed_sum(lines: list[str]) -> list[str]:
         low, high = f"word ptr [bp+di-{n}]", f"word ptr [bp+di-{n - 2}]"
         return (f"{held}{index}\tmov\tax,{low}\n\tmov\tdx,{high}\n\tadd\tax,cx\n\tadc\tdx,bx\n{held}{index}"
                 f"\tmov\t{low},cx\n\tmov\t{high},bx\n")
-    return BYTE_INDEXED_SUM.sub(expand, "\n".join(lines) + "\n").split("\n")[:-1]
+
+    def restore(m: re.Match[str]) -> str:
+        reg, mem = m[1], m[2]
+        if reg == "bx":
+            return f"\tmov\tbl,{mem}\n\tmov\tbh,0\n"
+        return f"\tpush\tax\n\tmov\tal,{mem}\n\tmov\tah,0\n\tmov\tdi,ax\n\tpop\tax\n"
+
+    text = BYTE_INDEXED_SUM.sub(expand, "\n".join(lines) + "\n")
+    text = re.sub(r"\tmov\t(bx|di),(byte ptr es:\[[^\]]+\])\n", restore, text)
+    return text.split("\n")[:-1]
 
 
 def subtract_order(lines: list[str]) -> list[str]:
@@ -4481,10 +4491,17 @@ def held_quotient(lines: list[str]) -> list[str]:
 def string_result_reuse(lines: list[str]) -> list[str]:
     """Drop redundant `lea di, T; push ss; push di` immediately after a string function call (caller-pushed result pointer remains on stack for next arg)."""
     out = list(lines)
-    for i in reversed(range(len(out) - 3)):
+    i = len(out) - 4
+    while i >= 0:
         q = parse(out[i])
         if q and q[0] == "call" and q[1][0].split()[-1] in FILE_STAYS:  # `Read(F, V)`: F waits for ReadEnd while V is stored
             end = next(k for k in range(i + 1, len(out)) if (r := parse(out[k])) and r[0] == "call")
+            p2, p1 = parse(out[end - 2]), parse(out[end - 1])
+            if p2 and p2[0] == "lea" and p1 and p1[0] == "push" and i >= 4 and parse(out[i - 4]) == ("push", ["ss"]):
+                del out[end - 2:end]
+                del out[i - 4]
+                i -= 2
+                continue
             p3 = parse(out[end - 3])
             file = 4 if p3 and p3[0] == "add" else 3  # an enclosing_local, or `lea di` of an own local
             pf = parse(out[end - file])
@@ -4497,6 +4514,7 @@ def string_result_reuse(lines: list[str]) -> list[str]:
                 pushed = [parse(out[k]) for k in range(i - 2) if parse(out[k + 1]) == b and parse(out[k + 2]) == c]
                 if a in pushed or not any(p and p[0] == "lea" for p in pushed):  # another local is the next argument
                     del out[i + 1:i + 4]
+        i -= 1
     return out
 
 

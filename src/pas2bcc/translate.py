@@ -80,6 +80,7 @@ class Translator:
         self.literal = literal
         self.before: list[str] | None = None  # calls that build string temporaries ahead of the statement being translated
         self.strings = 0  # the string temporaries of that statement
+        self.max_strings = 0  # high-water string temporaries, declared once at function scope like Delphi 1
         self.temps = 0  # compiler temporaries, each declared in the block that needs it: Delphi reuses the slots
         self.loop_targets: list[list[str | bool]] = []  # [break_stmt, continue_stmt, used_break]
         self.nested: set[str] = {d.header.name.lower() for d in routine.decls if isinstance(d, Routine)}
@@ -322,6 +323,8 @@ class Translator:
             elif decl[0] == "label":
                 pass
         body.extend(self.stmts(rbody[1]))
+        for k in range(self.max_strings):
+            decls.append(f"uint8_t Temp{k + 1}[256];")
         if h.kind == "constructor":
             body.append("return Self;")
         elif self.result_type is not None:
@@ -420,9 +423,12 @@ class Translator:
             return f"CODE_TEXT({quoted(constant)})"
         parts = self.terms(e)
         if len(parts) > 1:
-            temp = self.string_temp()
             first = self.string(parts[0])
-            self.emit_before(f"{self.rtl('PStrLoad')}({temp}, {first});")
+            if first.startswith("Temp"):
+                temp = first
+            else:
+                temp = self.string_temp()
+                self.emit_before(f"{self.rtl('PStrLoad')}({temp}, {first});")
             for x in parts[1:]:
                 text = self.string(x)
                 self.emit_before(f"{self.rtl('PStrCat')}({temp}, {text});")
@@ -484,7 +490,8 @@ class Translator:
         self.before, self.strings = saved
         if not n:
             return lines
-        return ["{ " + " ".join([f"uint8_t Temp{k + 1}[256];" for k in range(n)] + before + lines) + " }"]
+        self.max_strings = max(self.max_strings, n)
+        return ["{ " + " ".join(before + lines) + " }"]
 
     def plain_stmt(self, s: Any) -> list[str]:
         kind = s[0]
@@ -492,6 +499,8 @@ class Translator:
             inner = self.stmts(s[1])
             return ["{ " + " ".join(inner) + " }"] if inner else [";"]
         if kind == "assign":
+            if (setter := self.vcl_assign(s[1], s[2])) is not None:
+                return [setter]
             target, ttype = self.lvalue(s[1])
             if ttype.kind == "string":
                 source = self.string(s[2])
@@ -592,7 +601,7 @@ class Translator:
         out, opened = [], len(self.withs)
         for subject in subjects:
             text, t = self.expr(subject, None)
-            if t.kind != "record" and not (t.kind == "class" and (t.fields or t.methods)):
+            if t.kind not in ("record", "external") and not (t.kind == "class" and (t.fields or t.methods)):
                 raise Unsupported(f"with on {t.kind}")
             if t.kind == "record" and ("*" in text or "[" in text):
                 self.temps += 1
@@ -721,7 +730,8 @@ class Translator:
         if key in self.locals:
             return self.scope[key]
         if self.method_class is not None:
-            if key in self.method_class.fields or key in self.method_class.methods:
+            if key in self.method_class.fields or key in self.method_class.methods \
+                    or key in self.method_class.properties or self.vcl_has_member(self.method_class, key):
                 return Symbol("member", name, self.unit)
         s = self.scope.get(key)
         if s is None:
@@ -731,6 +741,10 @@ class Translator:
         if s is None and key in BUILTIN_CONSTS:
             val, typ = BUILTIN_CONSTS[key]
             return Symbol("const", name, self.unit, type=typ, value=("num", val))
+        if s is None and key == "application":
+            return Symbol("var", "Application", self.unit, type=BUILTINS["tapplication"])
+        if s is None and key == "screen":
+            return Symbol("var", "Screen", self.unit, type=BUILTINS["tscreen"])
         if s is None and self.p.oracle is not None:  # a constant of a VCL or Windows unit
             question = ("const", name)
             self.p.oracle.ask([question])
@@ -742,7 +756,7 @@ class Translator:
         return s
 
     def in_with(self, name: str) -> tuple[str, Type] | None:
-        """name as a field or zero-arg method of the innermost open `with` record/class that has it."""
+        """name as a field, property, or zero-arg method of the innermost open `with` record/class that has it."""
         key = name.lower()
         for text, t in reversed(self.withs):
             if key in t.fields:
@@ -750,6 +764,23 @@ class Translator:
             if key in t.methods:
                 base = self.address(text) if t.is_object and text != "Self" else text
                 return self.method_call_on(base, t, name, [])
+            if key in t.properties:
+                return self.field_of(text, t, name)
+            if t.kind in ("class", "external") and not t.is_object:
+                if (vcl := self.vcl_member(text, t, key)) is not None:
+                    return vcl
+        return None
+
+    def in_with_method(self, name: str, values: list) -> tuple[str, Type] | None:
+        """Call a method of the innermost open `with` class/external that owns `name`."""
+        key = name.lower()
+        for text, t in reversed(self.withs):
+            if t.kind == "class" and key in t.methods:
+                base = self.address(text) if t.is_object and text != "Self" else text
+                return self.method_call_on(base, t, name, values)
+            if t.kind in ("class", "external") and not t.is_object:
+                if (vcl := self.vcl_method(text, t, key, values)) is not None:
+                    return vcl
         return None
 
     def expr(self, e: Any, want: Type | None, lvalue: bool = False, statement: bool = False) -> tuple[str, Type]:
@@ -828,7 +859,7 @@ class Translator:
         if kind == "inherited":
             return self.inherited_call(e[1], [])
         if kind == "addr":
-            if e[1][0] == "name":
+            if e[1][0] == "name" and self.in_with(e[1][1]) is None:
                 sym = self.lookup(e[1][1])
                 if sym.kind == "routine":
                     routine = sym.value
@@ -888,6 +919,23 @@ class Translator:
             raise Unsupported(f"operator {op}")
         lt_text, lt = self.expr(e[2], None)
         rt_text, rt = self.expr(e[3], lt)
+        if op == "+" and (lt.kind == "string" or rt.kind == "string") \
+                and lt.kind in ("string", "char") and rt.kind in ("string", "char"):
+            if lt.kind == "char":
+                lt_tmp = self.string_temp()
+                self.emit_before(f"{self.rtl('SysCharStr')}({lt_tmp}, {lt_text});")
+                lt_text = lt_tmp
+            if rt.kind == "char":
+                rt_tmp = self.string_temp()
+                self.emit_before(f"{self.rtl('SysCharStr')}({rt_tmp}, {rt_text});")
+                rt_text = rt_tmp
+            if lt_text.startswith("Temp"):
+                temp = lt_text
+            else:
+                temp = self.string_temp()
+                self.emit_before(f"{self.rtl('PStrLoad')}({temp}, {lt_text});")
+            self.emit_before(f"{self.rtl('PStrCat')}({temp}, {rt_text});")
+            return temp, STRING
         if (lt.kind == "string" or rt.kind == "string") and op in ("=", "<>"):
             left = lt_text if lt.kind == "string" else self.string(e[2])
             right = rt_text if rt.kind == "string" else self.string(e[3])
@@ -987,15 +1035,15 @@ class Translator:
                     tests.append(f"{v} == {self.paren(val)}")
             body = " || ".join(tests)
             return (f"({prefix}{body})" if prefix else f"({body})" if len(tests) > 1 else body), BOOLEAN
-        if members[0] not in ("name", "field", "index", "deref"):
-            raise Unsupported("in a set expression")
         s, t = self.expr(members, None)
         if t.kind != "set":
             raise Unsupported(f"in {t.kind}")
+        if t.size > 2 and members[0] not in ("name", "field", "index", "deref"):
+            raise Unsupported("in a set expression")
         k = self.p.fold(self.unit, element, self.scope)
         if isinstance(k, int):
             byte = k // 8 - t.lo // 8
-            return (f"({s} & {1 << k % 8})" if t.size == 1 else f"(((uint8_t *)&{s})[{byte}] & {1 << k % 8})") + " != 0", BOOLEAN
+            return (f"({self.paren(s)} & {1 << k % 8})" if t.size == 1 else f"(((uint8_t *)&{s})[{byte}] & {1 << k % 8})") + " != 0", BOOLEAN
         text, _ = self.expr(element, None)
         if t.size == 1 and t.lo == 0:
             return f"((_CL = {text}, _CL) < 8 && (_AL = 1, _AL <<= _CL, {s} & _AL))", BOOLEAN
@@ -1026,7 +1074,11 @@ class Translator:
         if isinstance(self.p.fold(self.unit, e, self.scope), int):
             return False
         bytes_compared = t.size == other.size == 1 and op in ("==", "!=", "<", ">", "<=", ">=")
-        return e[0] != "name" or t.size == 1 and not bytes_compared or e[1].lower() in ZERO_ARG_INTRINSICS or self.lookup(e[1]).kind == "routine"
+        if e[0] != "name" or t.size == 1 and not bytes_compared or e[1].lower() in ZERO_ARG_INTRINSICS:
+            return True
+        if self.in_with(e[1]) is not None:
+            return False
+        return self.lookup(e[1]).kind == "routine"
 
     def right_first(self, left: str, op: str, right: str, lt: Type, rt: Type) -> str:
         """Emit `left op right` evaluating `right` first into first free reg (DX/CX/SI; CX for divisor; left->CX if none free)."""
@@ -1077,7 +1129,9 @@ class Translator:
                 return self.string(("str", v)), STRING
             if not isinstance(v, int):
                 raise Unsupported("non-integer constant")
-            return (str(v) if -10 < v < 10 else hex(v) if v >= 0 else str(v)), (s.type if s.type is not None else WORD if 32767 < v <= 65535 else INTEGER)
+            is_char_const = s.type is None and isinstance(s.value, tuple) and s.value[0] == "str" and len(s.value[1]) == 1
+            ctype = CHAR if is_char_const else (s.type if s.type is not None else WORD if 32767 < v <= 65535 else INTEGER)
+            return (str(v) if -10 < v < 10 else hex(v) if v >= 0 else str(v)), ctype
         if s.kind == "routine":
             return self.call(("call", ("name", name), []), statement)
         if s.kind in ("param", "local") or name.lower() in self.locals and s.kind == "var":
@@ -1124,9 +1178,16 @@ class Translator:
             if s.kind == "routine":
                 return self.call(("call", ("name", e[2]), []), False, symbol=s)
             return self.name_expr_symbol(s)
-        if base[0] == "name" and base[1].lower() in ("system", "sysutils") \
-                and base[1].lower() not in self.scope and e[2].lower() in INTRINSICS:
-            return INTRINSICS[e[2].lower()](self, [])
+        if base[0] == "name" and base[1].lower() in ("system", "sysutils", "winprocs", "wintypes", "windows", "mmsystem", "dialogs") \
+                and base[1].lower() not in self.scope:
+            key = e[2].lower()
+            if key in INTRINSICS:
+                return INTRINSICS[key](self, [])
+            if key in BUILTIN_CONSTS:
+                val, typ = BUILTIN_CONSTS[key]
+                return (str(val) if -10 < val < 10 else hex(val) if val >= 0 else str(val)), typ
+        if (ctor := self.class_create_expr(base, e[2], [])) is not None:
+            return ctor
         return self.member(base, e[2])
 
     def name_expr_symbol(self, s: Symbol) -> tuple[str, Type]:
@@ -1179,6 +1240,15 @@ class Translator:
                 return self.method_call_on(text, t, name, [])
             if (vcl := self.vcl_member(text, t, key)) is not None:
                 return vcl
+            if key in t.properties:
+                _, spec, _ = t.properties[key]
+                reader = spec.get("read")
+                if isinstance(reader, str):
+                    rkey = reader.lower()
+                    if rkey in t.fields:
+                        return self.field_of(text, t, reader)
+                    if rkey in t.methods:
+                        return self.method_call_on(text, t, reader, [])
             raise Unsupported(f"class member {name}")
         if t.kind == "external":
             if (vcl := self.vcl_member(text, t, key)) is not None:
@@ -1193,45 +1263,243 @@ class Translator:
             raise Unsupported(f"object member {name}")
         raise Unsupported(f"member of {t.kind}")
 
-    def vcl_root_name(self, t: Type) -> str:
+    def vcl_chain(self, t: Type) -> set[str]:
+        names: set[str] = set()
         cur: Type | None = t
-        while cur is not None and cur.kind == "class" and cur.parent is not None:
+        while cur is not None:
+            if cur.name:
+                names.add(cur.name.lower())
+            if cur.kind != "class":
+                break
             cur = cur.parent
-        return cur.name.lower() if cur is not None else ""
+        return names
+
+    def vcl_has_member(self, t: Type, key: str) -> bool:
+        chain = self.vcl_chain(t)
+        if chain & {"tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"}:
+            if key in ("left", "top", "width", "height", "visible", "enabled", "refresh", "hide", "show",
+                       "bringtofront", "clientwidth", "clientheight", "focused", "repaint", "setfocus", "setbounds", "tag",
+                       "caption", "text", "color", "cursor"):
+                return True
+            if key in ("close", "canvas", "windowstate") and "tform" in chain:
+                return True
+            if key in ("canvas", "picture", "stretch") and "timage" in chain:
+                return True
+        if "tbitmap" in chain and key in ("canvas", "width", "height", "loadfromfile", "assign"):
+            return True
+        if "tpicture" in chain and key in ("graphic", "width", "height", "loadfromfile", "assign"):
+            return True
+        if "ttimer" in chain and key in ("enabled", "interval", "tag"):
+            return True
+        if "tmediaplayer" in chain and key in ("open", "close", "play", "stop", "eject", "position", "length", "mode",
+                                               "filename", "error", "deviceid", "displayrect", "tag"):
+            return True
+        return False
+
+    def vcl_assign(self, lhs: Any, rhs: Any) -> str | None:
+        """Emit VCL property setter calls matching `vcl.h` when assigning to known VCL properties."""
+        saved = (
+            list(self.before) if self.before is not None else None,
+            self.strings,
+            self.temps,
+            dict(self.out.externs),
+            dict(self.out.structs),
+            dict(self.out.struct_names),
+            len(self.out.types),
+            set(self.out.variants),
+        )
+
+        def rollback() -> None:
+            self.before, self.strings, self.temps = saved[0], saved[1], saved[2]
+            self.out.externs, self.out.structs, self.out.struct_names = saved[3], saved[4], saved[5]
+            del self.out.types[saved[6]:]
+            self.out.variants = saved[7]
+
+        text: str | None = None
+        t: Type | None = None
+        if lhs[0] == "field":
+            base, attr = lhs[1], lhs[2].lower()
+            try:
+                if base == ("name", "Self"):
+                    if self.method_class is None:
+                        return None
+                    text, t = "Self", self.method_class
+                else:
+                    text, t = self.expr(base, None)
+            except Unsupported:
+                rollback()
+                return None
+        elif lhs[0] == "name":
+            attr = lhs[1].lower()
+            if attr in self.locals:
+                return None
+            for wtext, wt in reversed(self.withs):
+                if attr in wt.fields:
+                    return None
+                if wt.kind in ("class", "external") and not wt.is_object and self.vcl_has_member(wt, attr):
+                    text, t = wtext, wt
+                    break
+            if text is None and self.method_class is not None \
+                    and attr not in self.method_class.fields and self.vcl_has_member(self.method_class, attr):
+                text, t = "Self", self.method_class
+            if text is None or t is None:
+                return None
+        else:
+            return None
+        if t.kind not in ("class", "external") or t.is_object:
+            rollback()
+            return None
+        chain = self.vcl_chain(t)
+        if "tbitmap" in chain and attr in ("width", "height"):
+            val, _ = self.expr(rhs, INTEGER)
+            slot = "0x28" if attr == "width" else "0x24"
+            return f"(*(void (**)(int, void *))(*(uint8_t **){self.paren(text)} + {slot}))({val}, {text});"
+        if "tmediaplayer" in chain and attr == "displayrect":
+            val, _ = self.expr(rhs, BUILTINS["trect"])
+            self.out.externs["TMediaPlayer__SetDisplayRect"] = "extern void TMediaPlayer__SetDisplayRect(struct TRect *Value, void *Self);"
+            return f"TMediaPlayer__SetDisplayRect({self.address(val)}, {text});"
+        if "ttimer" in chain and attr in ("enabled", "interval"):
+            if attr == "enabled":
+                val, _ = self.expr(rhs, BOOLEAN)
+                self.out.externs["TTimer__SetEnabled"] = "extern void TTimer__SetEnabled(uint8_t Value, void *Self);"
+                return f"TTimer__SetEnabled({val}, {text});"
+            val, _ = self.expr(rhs, WORD)
+            self.out.externs["TTimer__SetInterval"] = "extern void TTimer__SetInterval(uint16_t Value, void *Self);"
+            return f"TTimer__SetInterval({val}, {text});"
+        if "tscreen" in chain and attr == "cursor":
+            val, _ = self.expr(rhs, INTEGER)
+            self.out.externs["TScreen__SetCursor"] = "extern void TScreen__SetCursor(int Value, void *Self);"
+            return f"TScreen__SetCursor({val}, {text});"
+        if "timage" in chain and attr == "stretch":
+            val, _ = self.expr(rhs, BOOLEAN)
+            self.out.externs["TImage__SetStretch"] = "extern void TImage__SetStretch(uint8_t Value, void *Self);"
+            return f"TImage__SetStretch({val}, {text});"
+        if "tpicture" in chain and attr == "graphic":
+            val, _ = self.expr(rhs, POINTER)
+            self.out.externs["TPicture__SetGraphic"] = "extern void TPicture__SetGraphic(void *Value, void *Self);"
+            return f"TPicture__SetGraphic({val}, {text});"
+        if "tform" in chain and attr in ("visible", "clientwidth", "clientheight", "windowstate"):
+            fn, ctype, want = {
+                "visible": ("TForm__SetVisible", "uint8_t", BOOLEAN),
+                "clientwidth": ("TForm__SetClientWidth", "int", INTEGER),
+                "clientheight": ("TForm__SetClientHeight", "int", INTEGER),
+                "windowstate": ("TForm__SetWindowState", "uint8_t", BYTE),
+            }[attr]
+            val, _ = self.expr(rhs, want)
+            self.out.externs[fn] = f"extern void {fn}({ctype} Value, void *Self);"
+            return f"{fn}({val}, {text});"
+        if chain & {"tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"}:
+            if attr in ("left", "top", "width", "height", "clientwidth", "clientheight", "color", "cursor", "enabled", "visible"):
+                fn, ctype, want = {
+                    "left": ("TControl__SetLeft", "int", INTEGER),
+                    "top": ("TControl__SetTop", "int", INTEGER),
+                    "width": ("TControl__SetWidth", "int", INTEGER),
+                    "height": ("TControl__SetHeight", "int", INTEGER),
+                    "clientwidth": ("TControl__SetClientWidth", "int", INTEGER),
+                    "clientheight": ("TControl__SetClientHeight", "int", INTEGER),
+                    "color": ("TControl__SetColor", "uint32_t", LONGINT),
+                    "cursor": ("TControl__SetCursor", "int", INTEGER),
+                    "enabled": ("TControl__SetEnabled", "uint8_t", BOOLEAN),
+                    "visible": ("TControl__SetVisible", "uint8_t", BOOLEAN),
+                }[attr]
+                val, _ = self.expr(rhs, want)
+                self.out.externs[fn] = f"extern void {fn}({ctype} Value, void *Self);"
+                return f"{fn}({val}, {text});"
+            if attr in ("caption", "text"):
+                val = self.string(rhs)
+                self.out.externs["TControl__SetText"] = "extern void TControl__SetText(uint8_t *Value, void *Self);"
+                return f"TControl__SetText({val}, {text});"
+        rollback()
+        return None
 
     def vcl_member(self, text: str, t: Type, key: str) -> tuple[str, Type] | None:
         """Exact Delphi 1 VCL fields and zero-arg methods matching `vcl.h`."""
-        root = self.vcl_root_name(t)
-        if root in ("tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"):
+        chain = self.vcl_chain(t)
+        if "tbitmap" in chain:
+            if key == "canvas":
+                self.out.externs["TBitmap__GetCanvas"] = "extern void *TBitmap__GetCanvas(void *Self);"
+                return f"TBitmap__GetCanvas({text})", BUILTINS["tcanvas"]
+            if key == "width":
+                return f"(*(int (**)(void *))(*(uint8_t **){self.paren(text)} + 0x1C))({text})", INTEGER
+            if key == "height":
+                return f"(*(int (**)(void *))(*(uint8_t **){self.paren(text)} + 0x18))({text})", INTEGER
+        if "tcanvas" in chain and key == "handle":
+            self.out.externs["TCanvas__GetHandle"] = "extern uint16_t TCanvas__GetHandle(void *Self);"
+            return f"TCanvas__GetHandle({text})", WORD
+        if "tpicture" in chain:
+            if key == "graphic":
+                return f"(*(void **)((uint8_t *){self.paren(text)} + 4))", BUILTINS["tbitmap"]
+            if key == "width":
+                self.out.externs["TPicture__GetWidth"] = "extern int TPicture__GetWidth(void *Self);"
+                return f"TPicture__GetWidth({text})", INTEGER
+            if key == "height":
+                self.out.externs["TPicture__GetHeight"] = "extern int TPicture__GetHeight(void *Self);"
+                return f"TPicture__GetHeight({text})", INTEGER
+        if "tapplication" in chain:
+            if key in ("minimize", "restore", "processmessages", "terminate"):
+                fn = {"minimize": "TApplication__Minimize", "restore": "TApplication__Restore",
+                      "processmessages": "TApplication__ProcessMessages", "terminate": "TApplication__Terminate"}[key]
+                self.out.externs[fn] = f"extern void {fn}(void *Self);"
+                return f"{fn}({text})", Type("void", 0)
+            if key == "title":
+                self.out.externs["TApplication__GetTitle"] = "/* STRING RESULT */ extern void TApplication__GetTitle(uint8_t *Result, void *Self);"
+                temp = self.string_temp()
+                self.emit_before(f"TApplication__GetTitle({temp}, {text});")
+                return temp, STRING
+        if "tscreen" in chain:
+            if key == "width":
+                self.out.externs["TScreen__GetWidth"] = "extern int TScreen__GetWidth(void *Self);"
+                return f"TScreen__GetWidth({text})", INTEGER
+            if key == "height":
+                self.out.externs["TScreen__GetHeight"] = "extern int TScreen__GetHeight(void *Self);"
+                return f"TScreen__GetHeight({text})", INTEGER
+        if chain & {"tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"}:
             if key in ("left", "top", "width", "height"):
                 off = {"left": 0x1E, "top": 0x20, "width": 0x22, "height": 0x24}[key]
                 return f"(*(int *)((uint8_t *){self.paren(text)} + {hex(off)}))", INTEGER
             if key in ("visible", "enabled"):
                 off = 0x29 if key == "visible" else 0x2A
                 return f"(((uint8_t *){self.paren(text)})[{hex(off)}])", BOOLEAN
+            if key == "clientwidth":
+                self.out.externs["TControl__GetClientWidth"] = "extern int TControl__GetClientWidth(void *Self);"
+                return f"TControl__GetClientWidth({text})", INTEGER
+            if key == "clientheight":
+                self.out.externs["TControl__GetClientHeight"] = "extern int TControl__GetClientHeight(void *Self);"
+                return f"TControl__GetClientHeight({text})", INTEGER
+            if key == "focused":
+                self.out.externs["TWinControl__Focused"] = "extern uint8_t TWinControl__Focused(void *Self);"
+                return f"TWinControl__Focused({text})", BOOLEAN
             if key in ("refresh", "hide", "show", "bringtofront"):
-                fn = {"refresh": "TControl__Refresh", "hide": "TForm__Hide" if root == "tform" else "TControl__Hide",
-                      "show": "TForm__Show" if root == "tform" else "TControl__Show",
+                is_form = "tform" in chain
+                fn = {"refresh": "TControl__Refresh", "hide": "TForm__Hide" if is_form else "TControl__Hide",
+                      "show": "TForm__Show" if is_form else "TControl__Show",
                       "bringtofront": "TControl__BringToFront"}[key]
                 self.out.externs[fn] = f"extern void {fn}(void *Self);"
                 return f"{fn}({text})", Type("void", 0)
-            if key == "close" and root == "tform":
+            if key == "repaint":
+                return f"(*(void (**)(void *))(*(uint8_t **){self.paren(text)} + 0x48))({text})", Type("void", 0)
+            if key == "setfocus":
+                return f"(*(void (**)(void *))(*(uint8_t **){self.paren(text)} + 0x78))({text})", Type("void", 0)
+            if key == "close" and "tform" in chain:
                 self.out.externs["TForm__Close"] = "extern void TForm__Close(void *Self);"
                 return f"TForm__Close({text})", Type("void", 0)
-            if key == "canvas" and root == "timage":
+            if key == "canvas" and "timage" in chain:
                 self.out.externs["TImage__GetCanvas"] = "extern void *TImage__GetCanvas(void *Self);"
-                return f"TImage__GetCanvas({text})", self.p.externals.setdefault("tcanvas", Type("external", 4, name="TCanvas"))
-            if key == "picture" and root == "timage":
-                return f"(*(void **)((uint8_t *){self.paren(text)} + 0x8E))", self.p.externals.setdefault("tpicture", Type("external", 4, name="TPicture"))
-        if root in ("tcomponent", "ttimer", "tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tmediaplayer"):
+                return f"TImage__GetCanvas({text})", BUILTINS["tcanvas"]
+            if key == "canvas" and "tform" in chain:
+                self.out.externs["TForm__GetCanvas"] = "extern void *TForm__GetCanvas(void *Self);"
+                return f"TForm__GetCanvas({text})", BUILTINS["tcanvas"]
+            if key == "picture" and "timage" in chain:
+                return f"(*(void **)((uint8_t *){self.paren(text)} + 0x8E))", BUILTINS["tpicture"]
+        if chain & {"tcomponent", "ttimer", "tform", "tcontrol", "twincontrol", "timage", "tpanel", "tedit", "tmediaplayer"}:
             if key == "tag":
                 return f"(*(int32_t *)((uint8_t *){self.paren(text)} + 0xC))", LONGINT
-        if root == "ttimer":
+        if "ttimer" in chain:
             if key == "enabled":
                 return f"(((uint8_t *){self.paren(text)})[0x1A])", BOOLEAN
             if key == "interval":
                 return f"(*(uint16_t *)((uint8_t *){self.paren(text)} + 0x1C))", WORD
-        if root == "tmediaplayer":
+        if "tmediaplayer" in chain:
             if key in ("open", "close", "play", "stop", "eject"):
                 fn = f"TMediaPlayer__{key.capitalize()}"
                 self.out.externs[fn] = f"extern void {fn}(void *Self);"
@@ -1251,12 +1519,49 @@ class Translator:
                 return f"(*(int32_t *)((uint8_t *){self.paren(text)} + 0x1BE))", LONGINT
             if key == "deviceid":
                 return f"(*(uint16_t *)((uint8_t *){self.paren(text)} + 0x1AF))", WORD
-        if root == "tbitmap" and key == "canvas":
-            self.out.externs["TBitmap__GetCanvas"] = "extern void *TBitmap__GetCanvas(void *Self);"
-            return f"TBitmap__GetCanvas({text})", self.p.externals.setdefault("tcanvas", Type("external", 4, name="TCanvas"))
-        if root == "tcanvas" and key == "handle":
-            self.out.externs["TCanvas__GetHandle"] = "extern uint16_t TCanvas__GetHandle(void *Self);"
-            return f"TCanvas__GetHandle({text})", WORD
+        return None
+
+    def class_create_expr(self, base: Any, method: str, values: list) -> tuple[str, Type] | None:
+        """Translate `TClass.Create(...)` or `Unit.TClass.Create(...)` class constructor calls."""
+        if method.lower() != "create":
+            return None
+        cls: Type | None = None
+        if base[0] == "field" and base[1][0] == "name" and base[1][1].lower() in self.p.public \
+                and base[1][1].lower() not in self.scope:
+            sym = self.p.public[base[1][1].lower()].get(base[2].lower())
+            if sym is not None and sym.kind == "type":
+                cls = sym.type
+        elif base[0] == "name":
+            key = base[1].lower()
+            sym = self.scope.get(key) or self.p.find_public(self.unit, key)
+            if sym is not None and sym.kind == "type":
+                cls = sym.type
+            elif sym is None and key in BUILTINS and BUILTINS[key].kind == "external":
+                cls = BUILTINS[key]
+        if cls is None or cls.kind not in ("class", "external") or cls.is_object:
+            return None
+        cname = cls.name
+        vmt = f"{cname}_VMT"
+        self.out.externs[vmt] = f"extern uint8_t FAR CDECL {vmt}[];"
+        if cname.lower() == "tbitmap" and not values:
+            self.out.externs["TBitmap__Create"] = "extern void *TBitmap__Create(uint8_t Alloc, void *Vmt);"
+            return f"TBitmap__Create((_AL = 1, _AL), {vmt})", cls
+        if "tform" in self.vcl_chain(cls) and len(values) == 1:
+            owner, _ = self.expr(values[0], POINTER)
+            self.out.externs["TForm__Create"] = "/* VALUE ARGS */ extern void *TForm__Create(TObject Owner, uint8_t Alloc, void *Vmt);"
+            return f"TForm__Create({owner}, (_AL = 1, _AL), {vmt})", cls
+        if "create" in cls.methods:
+            header, owner = cls.methods["create"]
+            owner_unit = next((u for u, sc in self.p.scopes.items() if owner.lower() in sc and sc[owner.lower()].kind == "type"), self.unit)
+            fn = f"{owner}__{header.name}"
+            if fn not in self.out.externs:
+                params = self.c_params(header, owner_unit, cls)
+                self.out.externs[fn] = f"extern void *{fn}({params});"
+            args = self.args(header, owner_unit, values)
+            return f"{fn}({', '.join([*args, '(_AL = 1, _AL)', vmt])})", cls
+        if not values:
+            self.out.externs["TObject__Create"] = "extern void *TObject__Create(uint8_t Alloc, void *Vmt);"
+            return f"TObject__Create((_AL = 1, _AL), {vmt})", cls
         return None
 
     def call(self, e: tuple, statement: bool, symbol: Symbol | None = None) -> tuple[str, Type]:
@@ -1275,15 +1580,19 @@ class Translator:
                             raise Unsupported("bad typecast")
                         return self.cast(s.type, e[2])
                     return self.call(e, statement, symbol=s)
-                if base[0] == "name" and base[1].lower() in ("system", "sysutils") \
+                if base[0] == "name" and base[1].lower() in ("system", "sysutils", "winprocs", "wintypes", "windows", "mmsystem", "dialogs") \
                         and base[1].lower() not in self.scope and fn[2].lower() in INTRINSICS:
                     return INTRINSICS[fn[2].lower()](self, e[2])
+                if (ctor := self.class_create_expr(base, fn[2], e[2])) is not None:
+                    return ctor
                 return self.method_call(fn, e[2])
             if fn[0] != "name":
                 raise Unsupported("call through an expression")
             low = fn[1].lower()
             if low in INTRINSICS:
                 return INTRINSICS[low](self, e[2])
+            if (wm := self.in_with_method(fn[1], e[2])) is not None:
+                return wm
             s = self.lookup(fn[1])
             if s.kind == "type":
                 if s.type is None:
@@ -1292,6 +1601,15 @@ class Translator:
             if s.kind == "member":
                 return self.method_call(("field", ("name", "Self"), fn[1]), e[2])
             symbol = s
+        if symbol.kind in ("param", "local", "var") and symbol.type is not None \
+                and symbol.type.kind == "proc" and not symbol.type.of_object and symbol.type.header is not None:
+            pheader = symbol.type.header
+            callee = self.global_var(symbol) if symbol.kind == "var" and symbol.name.lower() not in self.locals else self.cname(symbol)
+            args = self.args(pheader, symbol.unit, e[2])
+            params = self.c_params(pheader, symbol.unit, None)
+            ret = self.result_ctype(pheader, symbol.unit)
+            result = self.p.type_of(symbol.unit, pheader.result, self.p.scopes[symbol.unit]) if pheader.result is not None else Type("void", 0)
+            return f"(({ret} (*)({params})){callee})({', '.join(args)})", result
         if symbol.kind != "routine":
             raise Unsupported(f"call of {symbol.kind}")
         routine = symbol.value
@@ -1392,11 +1710,41 @@ class Translator:
             text = self.address(text)
         return self.method_call_on(text, t, fn[2], values)
 
-    def method_call_on(self, text: str, t: Type, name: str, values: list) -> tuple[str, Type]:
-        key = name.lower()
-        if t.kind in ("class", "external") and not t.is_object and key == "free" and not values:
+    def vcl_method(self, text: str, t: Type, key: str, values: list) -> tuple[str, Type] | None:
+        if t.kind not in ("class", "external") or t.is_object:
+            return None
+        if key == "free" and not values:
             self.out.externs["TObject__Free"] = "extern void TObject__Free(void *Self);"
             return f"TObject__Free({text})", Type("void", 0)
+        chain = self.vcl_chain(t)
+        if not values and (vcl := self.vcl_member(text, t, key)) is not None:
+            return vcl
+        if key == "assign" and len(values) == 1 and (chain & {"tbitmap", "tpicture", "tpersistent", "tstrings", "tstringlist"}):
+            src, _ = self.expr(values[0], POINTER)
+            return f"(*(void (**)(void *, void *))(*(uint8_t **){self.paren(text)} + 8))({src}, {text})", Type("void", 0)
+        if "tcanvas" in chain and key == "draw" and len(values) == 3:
+            x, _ = self.expr(values[0], INTEGER)
+            y, _ = self.expr(values[1], INTEGER)
+            g, _ = self.expr(values[2], POINTER)
+            self.out.externs["TCanvas__Draw"] = "extern void TCanvas__Draw(int X, int Y, TObject Graphic, void *Self);"
+            return f"TCanvas__Draw({x}, {y}, {g}, {text})", Type("void", 0)
+        if "tpicture" in chain and key == "loadfromfile" and len(values) == 1:
+            fn_arg = self.string(values[0])
+            self.out.externs["TPicture__LoadFromFile"] = "extern void TPicture__LoadFromFile(uint8_t *FileName, void *Self);"
+            return f"TPicture__LoadFromFile({fn_arg}, {text})", Type("void", 0)
+        if "tbitmap" in chain and key == "loadfromfile" and len(values) == 1:
+            fn_arg = self.string(values[0])
+            return f"(*(void (**)(uint8_t *, void *))(*(uint8_t **){self.paren(text)} + 0x30))({fn_arg}, {text})", Type("void", 0)
+        if chain & {"tcontrol", "tform", "twincontrol", "timage", "tpanel", "tedit", "tbutton", "tlabel", "tspeedbutton"}:
+            if key == "setbounds" and len(values) == 4:
+                a = [self.expr(v, INTEGER)[0] for v in values]
+                return f"(*(void (**)(int, int, int, int, void *))(*(uint8_t **){self.paren(text)} + 0x4C))({', '.join([*a, text])})", Type("void", 0)
+        return None
+
+    def method_call_on(self, text: str, t: Type, name: str, values: list) -> tuple[str, Type]:
+        key = name.lower()
+        if (vcl := self.vcl_method(text, t, key, values)) is not None:
+            return vcl
         if t.kind != "class":
             raise Unsupported(f"method of {t.kind}")
         if key not in t.methods:
@@ -1912,7 +2260,27 @@ def block_io(name: str):
     return translate
 
 
-ZERO_ARG_INTRINSICS = frozenset({"ioresult", "randomize", "halt", "date"})
+def intrinsic_win_api(name: str, decl: str, ret: Type, arg_specs: tuple[tuple[str, Type], ...]):
+    """Lower a Win16/Win32 API call (`win16.h`) with exact argument modes (`val`, `ref`, `str`)."""
+    def translate(tr: Translator, args: list) -> tuple[str, Type]:
+        if len(args) != len(arg_specs):
+            raise Unsupported(f"{name} arguments")
+        tr.out.externs[name] = decl
+        parts: list[str] = []
+        for arg, (mode, typ) in zip(args, arg_specs):
+            if mode == "str":
+                parts.append(tr.string(arg))
+            elif mode == "ref":
+                text, _ = tr.expr(arg, typ)
+                parts.append(tr.address(text))
+            else:
+                text, _ = tr.expr(arg, typ)
+                parts.append(text)
+        return f"{name}({', '.join(parts)})", ret
+    return translate
+
+
+ZERO_ARG_INTRINSICS = frozenset({"ioresult", "randomize", "halt", "date", "gettickcount"})
 
 INTRINSICS = {
     "length": intrinsic_length,
@@ -1975,4 +2343,139 @@ INTRINSICS = {
     "strpcopy": intrinsic_strpcopy,
     "date": intrinsic_date,
     "datetostr": intrinsic_datetostr,
+    # Win16/Win32 APIs (win16.h / vcl.h)
+    "bitblt": intrinsic_win_api(
+        "BitBlt",
+        "extern int BitBlt(HDC DestDC, int X, int Y, int Width, int Height, HDC SrcDC, int XSrc, int YSrc, uint32_t Rop);",
+        INTEGER,
+        (("val", WORD), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER),
+         ("val", WORD), ("val", INTEGER), ("val", INTEGER), ("val", LONGINT)),
+    ),
+    "stretchblt": intrinsic_win_api(
+        "StretchBlt",
+        "extern int StretchBlt(HDC DestDC, int X, int Y, int Width, int Height, HDC SrcDC, int XSrc, int YSrc, int SrcWidth, int SrcHeight, int32_t Rop);",
+        INTEGER,
+        (("val", WORD), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER),
+         ("val", WORD), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", LONGINT)),
+    ),
+    "getpixel": intrinsic_win_api(
+        "GetPixel",
+        "extern uint32_t GetPixel(HDC DC, int X, int Y);",
+        LONGINT,
+        (("val", WORD), ("val", INTEGER), ("val", INTEGER)),
+    ),
+    "setstretchbltmode": intrinsic_win_api(
+        "SetStretchBltMode",
+        "extern int SetStretchBltMode(HDC DC, int Mode);",
+        INTEGER,
+        (("val", WORD), ("val", INTEGER)),
+    ),
+    "getcursorpos": intrinsic_win_api(
+        "GetCursorPos",
+        "extern void GetCursorPos(TPoint *Point);",
+        Type("void", 0),
+        (("ref", BUILTINS["tpoint"]),),
+    ),
+    "gettickcount": intrinsic_win_api(
+        "GetTickCount",
+        "extern int32_t GetTickCount(void);",
+        LONGINT,
+        (),
+    ),
+    "setrect": intrinsic_win_api(
+        "SetRect",
+        "extern void SetRect(TRect *Rect, int Left, int Top, int Right, int Bottom);",
+        Type("void", 0),
+        (("ref", BUILTINS["trect"]), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER)),
+    ),
+    "messagebeep": intrinsic_win_api(
+        "MessageBeep",
+        "extern void MessageBeep(uint16_t Type);",
+        Type("void", 0),
+        (("val", WORD),),
+    ),
+    "messagebox": intrinsic_win_api(
+        "MessageBox",
+        "extern int MessageBox(uint16_t Window, char *Text, char *Caption, uint16_t Type);",
+        INTEGER,
+        (("val", WORD), ("val", BUILTINS["pchar"]), ("val", BUILTINS["pchar"]), ("val", WORD)),
+    ),
+    "messagedlg": intrinsic_win_api(
+        "MessageDlg",
+        "extern int MessageDlg(uint8_t *Message, uint8_t DialogType, uint16_t Buttons, int32_t HelpContext);",
+        INTEGER,
+        (("str", STRING), ("val", BYTE), ("val", WORD), ("val", LONGINT)),
+    ),
+    "midioutsetvolume": intrinsic_win_api(
+        "midiOutSetVolume",
+        "extern uint16_t midiOutSetVolume(uint16_t Device, uint32_t Volume);",
+        WORD,
+        (("val", WORD), ("val", LONGINT)),
+    ),
+    "waveoutsetvolume": intrinsic_win_api(
+        "waveOutSetVolume",
+        "extern uint16_t waveOutSetVolume(uint16_t Device, uint32_t Volume);",
+        WORD,
+        (("val", WORD), ("val", LONGINT)),
+    ),
+    "waveoutgetvolume": intrinsic_win_api(
+        "waveOutGetVolume",
+        "extern uint16_t waveOutGetVolume(uint16_t Device, int32_t *Volume);",
+        WORD,
+        (("val", WORD), ("ref", LONGINT)),
+    ),
+    "entercriticalsection": intrinsic_win_api(
+        "EnterCriticalSection",
+        "extern void EnterCriticalSection(void *Cs);",
+        Type("void", 0),
+        (("ref", POINTER),),
+    ),
+    "leavecriticalsection": intrinsic_win_api(
+        "LeaveCriticalSection",
+        "extern void LeaveCriticalSection(void *Cs);",
+        Type("void", 0),
+        (("ref", POINTER),),
+    ),
+    "initializecriticalsection": intrinsic_win_api(
+        "InitializeCriticalSection",
+        "extern void InitializeCriticalSection(void *Cs);",
+        Type("void", 0),
+        (("ref", POINTER),),
+    ),
+    "deletecriticalsection": intrinsic_win_api(
+        "DeleteCriticalSection",
+        "extern void DeleteCriticalSection(void *Cs);",
+        Type("void", 0),
+        (("ref", POINTER),),
+    ),
+    "sleep": intrinsic_win_api(
+        "Sleep",
+        "extern void Sleep(uint32_t Milliseconds);",
+        Type("void", 0),
+        (("val", LONGINT),),
+    ),
+    "rect": intrinsic_win_api(
+        "Rect",
+        "extern struct TRect Rect(int Left, int Top, int Right, int Bottom);",
+        BUILTINS["trect"],
+        (("val", INTEGER), ("val", INTEGER), ("val", INTEGER), ("val", INTEGER)),
+    ),
+    "findfirst": intrinsic_win_api(
+        "FindFirst",
+        "extern int FindFirst(uint8_t *Mask, uint16_t Attributes, struct TSearchRec *Search);",
+        INTEGER,
+        (("str", STRING), ("val", WORD), ("ref", BUILTINS["tsearchrec"])),
+    ),
+    "findnext": intrinsic_win_api(
+        "FindNext",
+        "extern int FindNext(struct TSearchRec *Search);",
+        INTEGER,
+        (("ref", BUILTINS["tsearchrec"]),),
+    ),
+    "findclose": intrinsic_win_api(
+        "FindClose",
+        "extern void FindClose(struct TSearchRec *Search);",
+        Type("void", 0),
+        (("ref", BUILTINS["tsearchrec"]),),
+    ),
 }
