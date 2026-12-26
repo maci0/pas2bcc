@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import re
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.arms import spell_arms  # noqa: E402
+from pas2bcc.arms import spell_arms
 
 MARK = re.compile(r"_CX = 0x7000 \+ \d+;")
 

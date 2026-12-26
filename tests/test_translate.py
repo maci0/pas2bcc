@@ -1,8 +1,5 @@
 """pascal.py, sema.py and translate.py on small hand-written units."""
 
-import shutil
-import uuid
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -10,8 +7,6 @@ from pas2bcc.convert import choice_vectors
 from pas2bcc.pascal import ParseError, Routine, lex, parse, routines
 from pas2bcc.sema import Program
 from pas2bcc.translate import Output, Translator, Unsupported
-
-ROOT = Path(__file__).resolve().parents[1]
 
 UNIT = """unit Demo;
 interface
@@ -125,11 +120,8 @@ def translate(prog: Program, name: str, choices: tuple[int, ...] = ()) -> tuple[
 
 
 @pytest.fixture
-def folder() -> Iterator[Path]:
-    path = ROOT / ".scratch" / f"test_translate-{uuid.uuid4().hex}"
-    path.mkdir(parents=True)
-    yield path
-    shutil.rmtree(path)
+def folder(tmp_path: Path) -> Path:
+    return tmp_path
 
 
 @pytest.fixture

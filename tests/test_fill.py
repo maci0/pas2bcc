@@ -1,14 +1,10 @@
 """c_build.py's filler helpers on small hand-written units."""
 
-import shutil
-import sys
-import uuid
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-from pas2bcc.c_build import (  # noqa: E402
+from pas2bcc.c_build import (
     plain_types,
     BLOCK_END,
     PROPERTY_SETTERS,
@@ -57,11 +53,8 @@ end.
 
 
 @pytest.fixture
-def unit_dir():
-    work = ROOT / ".scratch" / f"test-fill-{uuid.uuid4().hex}"
-    work.mkdir(parents=True)
-    yield work
-    shutil.rmtree(work)
+def unit_dir(tmp_path: Path) -> Path:
+    return tmp_path
 
 
 def test_used_units_follow_the_german_branch_in_order(unit_dir):

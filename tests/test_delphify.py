@@ -1,12 +1,8 @@
 """delphify.py: BX becomes DI only where BX addresses memory."""
 
-import sys
-from pathlib import Path
-
 import capstone
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.delphify import AX_IMM8, _rename_bx, _tables  # noqa: E402
+from pas2bcc.delphify import AX_IMM8, _rename_bx, _tables
 
 
 def rename(code: str) -> str:

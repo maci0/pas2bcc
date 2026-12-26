@@ -1,13 +1,9 @@
 """Sums that Borland would rearrange."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.sums import spell_sums  # noqa: E402
+from pas2bcc.sums import spell_sums
 
 DECLARED = """extern uint8_t Short(uint8_t A, int B);
 extern int T[9];

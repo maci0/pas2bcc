@@ -1,13 +1,9 @@
 """Local variables in the order of Delphi's frame."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.locals import spell_locals  # noqa: E402
+from pas2bcc.locals import spell_locals
 
 
 def body(text: str) -> str:

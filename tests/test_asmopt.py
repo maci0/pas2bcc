@@ -1,27 +1,25 @@
-"""asmopt.py rules and their safety checks. Run: uv run pytest experiments/c-match"""
+"""asmopt.py rules and their safety checks. Run: pytest tests/test_asmopt.py"""
 
 import re
 import subprocess
 import sys
-import uuid
+import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "src" / "pas2bcc" / "asmopt.py"
+from pas2bcc import asmopt
+
+SCRIPT = Path(asmopt.__file__).resolve()
 
 
 def run(body: str, c_source: str) -> list[str]:
     """Wrap body in a proc named F, run asmopt.py, return the rewritten body lines."""
-    work = ROOT / ".scratch" / f"test-asmopt-{uuid.uuid4().hex}"
-    work.mkdir(parents=True)
-    (work / "in.asm").write_text("F\tproc\tfar\n" + body.strip("\n") + "\nF\tendp\n")
-    (work / "src.c").write_text(c_source)
-    subprocess.run([sys.executable, str(SCRIPT), str(work / "in.asm"), str(work / "out.asm"), str(work / "src.c")],
-                   check=True)
-    lines = (work / "out.asm").read_text().splitlines()[1:-1]
-    for path in work.iterdir():
-        path.unlink()
-    work.rmdir()
+    with tempfile.TemporaryDirectory(prefix="pas2bcc-asmopt-") as tmp:
+        work = Path(tmp)
+        (work / "in.asm").write_text("F\tproc\tfar\n" + body.strip("\n") + "\nF\tendp\n")
+        (work / "src.c").write_text(c_source)
+        subprocess.run([sys.executable, str(SCRIPT), str(work / "in.asm"), str(work / "out.asm"), str(work / "src.c")],
+                       check=True)
+        lines = (work / "out.asm").read_text().splitlines()[1:-1]
     return [line.strip().replace("\t", " ") for line in lines]
 
 
@@ -252,18 +250,13 @@ def test_far_pointer_field_argument_loaded_with_les_only_for_pointer_parameters(
         "push word ptr es:[di+382]", "push word ptr es:[di+380]"]
 
 
-def test_far_call_to_procedure_in_same_file_stays_a_relocated_far_call() -> None:
-    work = ROOT / ".scratch" / f"test-asmopt-{uuid.uuid4().hex}"
-    work.mkdir(parents=True)
-    (work / "in.asm").write_text("G\tproc\tfar\n\tret\t\nG\tendp\nF\tproc\tfar\n\tpush\tcs\n\tcall\tnear ptr G\n"
-                                 "\tcall\tfar ptr H\n\tret\t\nF\tendp\n")
-    (work / "src.c").write_text(VOID)
-    subprocess.run([sys.executable, str(SCRIPT), str(work / "in.asm"), str(work / "out.asm"), str(work / "src.c")],
+def test_far_call_to_procedure_in_same_file_stays_a_relocated_far_call(tmp_path: Path) -> None:
+    (tmp_path / "in.asm").write_text("G\tproc\tfar\n\tret\t\nG\tendp\nF\tproc\tfar\n\tpush\tcs\n\tcall\tnear ptr G\n"
+                                     "\tcall\tfar ptr H\n\tret\t\nF\tendp\n")
+    (tmp_path / "src.c").write_text(VOID)
+    subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / "in.asm"), str(tmp_path / "out.asm"), str(tmp_path / "src.c")],
                    check=True)
-    out = [x.strip().replace("\t", " ") for x in (work / "out.asm").read_text().splitlines()]
-    for path in work.iterdir():
-        path.unlink()
-    work.rmdir()
+    out = [x.strip().replace("\t", " ") for x in (tmp_path / "out.asm").read_text().splitlines()]
     assert out[4:7] == ["db 9Ah", "dd G", "call far ptr H"]
 
 
@@ -1120,8 +1113,6 @@ def test_byte_table_row_is_moved_to_the_index_register_before_the_column() -> No
 
 
 def test_dead_follows_a_long_routine_and_both_branches() -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import asmopt
     asmopt.RESULT = set()
     filler = ["\tmov\tword ptr [bp-2],cx"] * 500
     tail = ["\tmov\tbx,ax", "\tret\t"]
@@ -1130,8 +1121,6 @@ def test_dead_follows_a_long_routine_and_both_branches() -> None:
 
 
 def test_several_jump_tables_keep_the_source_order() -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import asmopt
     lines = ["F\tproc\tfar", *(f"\tjmp\tword ptr cs:@1@C{n}[bx]" for n in (1, 2, 3)), "F\tendp"]
     for n in (3, 2, 1):  # as Borland lists them
         lines += [f"@1@C{n}\tlabel\tword", f"\tdw\t@1@{n}"]
@@ -1140,8 +1129,6 @@ def test_several_jump_tables_keep_the_source_order() -> None:
 
 
 def test_a_nested_jump_table_comes_before_the_outer_one() -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import asmopt
     lines = ["F\tproc\tfar", "\tja\t@1@9", "\tjmp\tword ptr cs:@1@C1[bx]", "\tja\t@1@8", "\tjmp\tword ptr cs:@1@C2[bx]", "@1@8:",
              "@1@9:", "\tja\t@1@10", "\tjmp\tword ptr cs:@1@C3[bx]", "@1@10:", "F\tendp"]
     for n in (3, 2, 1):
@@ -1193,8 +1180,6 @@ def test_with_temporary_is_not_loaded_again_after_a_conditional_jump() -> None:
 
 
 def test_set_membership_is_tested_in_place() -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import asmopt
     test = ["\tmov\tal,byte ptr DGROUP:S[bx]", "\tand\tal,al", "\tor\tal,al"]
     assert asmopt.set_test([*test, "\tjne\tshort @1@2"]) == ["\ttest\tbyte ptr DGROUP:S[bx],al", "\tjne\tshort @1@2"]
     assert asmopt.set_test(test[:2]) == test[:2]  # the value is used, not tested

@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import re
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.cells import spell_cells  # noqa: E402
+from pas2bcc.cells import spell_cells
 
 TYPES = """typedef uint8_t TRow[251];
 typedef uint8_t TPair[2][256];

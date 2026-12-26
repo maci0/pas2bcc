@@ -1,13 +1,9 @@
 """Objects passed as Delphi passes them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.objects import spell_objects  # noqa: E402
+from pas2bcc.objects import spell_objects
 
 DECLARED = """typedef uint32_t TObject;
 typedef struct { TImage *Image; TObject Any; } TForm;

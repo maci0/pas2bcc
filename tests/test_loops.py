@@ -1,13 +1,9 @@
 """Counted loops as Borland gets them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.loops import spell_out  # noqa: E402
+from pas2bcc.loops import spell_out
 
 
 def test_constant_bounds_need_no_test_before_the_loop():

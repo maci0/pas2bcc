@@ -1,13 +1,9 @@
 """Returned values as Borland gets them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.results import spell_results  # noqa: E402
+from pas2bcc.results import spell_results
 
 
 def test_the_last_return_stores_the_result_first():

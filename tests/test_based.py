@@ -1,13 +1,9 @@
 """Tables that start at another index than 0."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.based import spell_based  # noqa: E402
+from pas2bcc.based import spell_based
 
 
 @pytest.mark.parametrize(("text", "result"), [

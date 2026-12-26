@@ -1,12 +1,8 @@
 """reach.py: which forward jumps Delphi leaves short."""
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.reach import widen  # noqa: E402
+from pas2bcc.reach import widen
 
 NOP = b"\x90"
 

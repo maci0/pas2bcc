@@ -1,13 +1,9 @@
 """`switch` statements as Borland gets them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.cases import Types, edition, spell_cases, uses_table  # noqa: E402
+from pas2bcc.cases import Types, edition, spell_cases, uses_table
 
 BYTES = "uint8_t Kind;\n"
 

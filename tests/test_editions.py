@@ -1,14 +1,11 @@
 """Finding the C routines of another edition in its code."""
 from __future__ import annotations
 
-import sys
 import zlib
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.editions import TEXT_BASE, by_value, conflicting, in_order, place_texts, places, quoted, spell_texts, value_of  # noqa: E402
+from pas2bcc.editions import TEXT_BASE, by_value, conflicting, in_order, place_texts, places, quoted, spell_texts, value_of
 
 
 def test_texts_become_offsets_past_the_segment():

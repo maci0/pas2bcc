@@ -1,13 +1,9 @@
 """Stores to table cells as Borland gets them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.stores import spell_stores  # noqa: E402
+from pas2bcc.stores import spell_stores
 
 TYPES = """typedef uint8_t TRow[256];
 typedef struct { uint16_t Tile; uint8_t Kind; } TSlot;

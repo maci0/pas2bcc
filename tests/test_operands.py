@@ -1,13 +1,9 @@
 """Operands of 16-bit arithmetic as Borland gets them."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pas2bcc.operands import spell_operands  # noqa: E402
+from pas2bcc.operands import spell_operands
 
 TYPES = """typedef uint8_t TRow[256];
 typedef struct { int X, Y; uint16_t Tile; uint8_t Kind; } TSlot;

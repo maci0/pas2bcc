@@ -107,9 +107,9 @@ class Operands:
         kept = len(behind) - len(behind.rstrip(" \n\\\t"))
         tail = right[len(right) - kept:]
         if wide or register in STACKED.values():
-            return f"{lead}{register or 'LONG_' + LONGS[m[1]]}({right[:len(right) - len(tail)].lstrip(" ")}, {left[len(lead):].rstrip(" ")}){tail}"
+            return f"{lead}{register or 'LONG_' + LONGS[m[1]]}({right[:len(right) - len(tail)].lstrip(' ')}, {left[len(lead):].rstrip(' ')}){tail}"
         word = "WORD_" if self.kind(self.text[after:end], start) == "uint16_t" else ""
-        return f"{lead}{word}RIGHT_FIRST({register}, {left[len(lead):].rstrip(" ")}, {m[1]}, {right[:len(right) - len(tail)].lstrip(" ")}){tail}"
+        return f"{lead}{word}RIGHT_FIRST({register}, {left[len(lead):].rstrip(' ')}, {m[1]}, {right[:len(right) - len(tail)].lstrip(' ')}){tail}"
 
     def loaded(self, left: str, right: str, at: int) -> str | None:
         """The register that a variable is loaded into first when it is compared with a field behind a pointer; Borland compares the other way round."""
