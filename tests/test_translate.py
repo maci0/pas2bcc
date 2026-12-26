@@ -342,3 +342,12 @@ end.
     assert r.body[1][0] == ("assign", ("addr", ("name", "Fn")), ("nil",))
     assert r.body[1][1][0] == "try" and r.body[1][1][2] == "except"
     assert [h[0] for h in r.body[1][1][3]] == ["on", "on", "else"]
+
+
+def test_parse_malformed_inputs_raise_parse_error() -> None:
+    with pytest.raises(ParseError, match="unterminated asm"):
+        parse("unit X; interface implementation procedure P; asm mov ax, 1")
+    with pytest.raises(ParseError):
+        parse("unit X; interface")
+    with pytest.raises(ParseError, match="expected string path"):
+        parse("program P; uses A in ; begin end.")

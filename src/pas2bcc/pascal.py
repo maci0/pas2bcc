@@ -58,6 +58,8 @@ def string_value(text: str) -> str:
             i = j + 1
         else:
             m = re.match(r"#(\$[0-9A-Fa-f]+|[0-9]+)", text[i:])
+            if m is None:
+                raise ParseError(f"invalid character literal in {text!r}")
             out.append(chr(int(m.group(1)[1:], 16) if m.group(1)[0] == "$" else int(m.group(1))))
             i += m.end()
     return "".join(out)
@@ -92,7 +94,8 @@ def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None
             elif all(active) and (switch := FAR_SWITCH.search(value)):
                 far = switch.group(1) == "+"
             elif all(active) and (inc := INCLUDE.fullmatch(value)) and directory is not None:
-                path = directory / inc.group(1).upper()
+                upper = directory / inc.group(1).upper()
+                path = upper if upper.is_file() else directory / inc.group(1)
                 out += lex(path.read_bytes().decode("latin-1"), defines, directory)[:-1]
             continue
         if not all(active):
@@ -108,9 +111,12 @@ def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None
             kind = "keyword"
             if value.lower() == "asm":
                 end = re.compile(r"\bend\b", re.I).search(text, i)
+                if end is None:
+                    raise ParseError(f"offset {m.start()}: unterminated asm block")
                 out.append(Token("asm", text[i:end.start()], m.start()))
                 i = end.start()
                 continue
+        assert kind is not None
         address = pending if kind == "keyword" and value.lower() in ROUTINE_WORDS else None
         if address is not None:
             pending = None
@@ -180,7 +186,7 @@ class Parser:
 
     # ---- token helpers
     def peek(self, k: int = 0) -> Token:
-        return self.t[self.i + k]
+        return self.t[min(self.i + k, len(self.t) - 1)]
 
     def at(self, *words: str) -> bool:
         tok = self.peek()
@@ -254,10 +260,16 @@ class Parser:
     def uses_list(self) -> list[str]:
         names = [self.ident()]
         if self.accept("in"):
+            if self.peek().kind != "string":
+                tok = self.peek()
+                raise ParseError(f"offset {tok.at}: expected string path after 'in', found {tok.text!r}")
             self.take()
         while self.accept(","):
             names.append(self.ident())
             if self.accept("in"):
+                if self.peek().kind != "string":
+                    tok = self.peek()
+                    raise ParseError(f"offset {tok.at}: expected string path after 'in', found {tok.text!r}")
                 self.take()
         self.expect(";")
         return names

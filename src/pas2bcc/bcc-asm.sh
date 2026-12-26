@@ -6,7 +6,7 @@ src=$1; shift
 sandbox=$(mktemp -d /tmp/bccasm.XXXXXX)
 trap 'rm -rf "$sandbox"' EXIT
 bcc_root="${BCC_ROOT:-/opt/bcc3.1dm}"
-cp -r "$bcc_root"/. "$sandbox"/
+cp -R "$bcc_root"/. "$sandbox"/
 cp "/work/$src" "$sandbox/SRC.C"
 if [ -f /usr/local/lib/rebrew/wrapper-common.sh ]; then
     # shellcheck disable=SC1091

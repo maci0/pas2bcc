@@ -10,6 +10,7 @@ import copy
 import re
 import zlib
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from pas2bcc.pascal import Header, Routine
 from pas2bcc.editions import quoted
@@ -294,7 +295,7 @@ class Translator:
         return out
 
     # ---- strings
-    RTL = {"PStrLoad": "/* STRING RESULT */ extern void PStrLoad(uint8_t *Temp, uint8_t *Source);",
+    RTL: ClassVar[dict[str, str]] = {"PStrLoad": "/* STRING RESULT */ extern void PStrLoad(uint8_t *Temp, uint8_t *Source);",
            "PStrCat": "/* STRING RESULT */ extern void PStrCat(uint8_t *Temp, uint8_t *Source);",
            "PStrStore": "/* REF ARGS */ extern void PStrStore(uint8_t *Source, uint8_t *Dest, uint8_t MaxLength);",
            "SysCharStr": "/* STRING RESULT */ extern void SysCharStr(uint8_t *Dest, uint8_t Ch);",
@@ -664,14 +665,14 @@ class Translator:
 
     def paren(self, text: str) -> str:
         """text as one operand: bare when a name or number, or when its first `(` closes at its end."""
-        if text.replace("_", "").isalnum():
+        if not text or text.replace("_", "").isalnum():
             return text
         depth = 0
-        for k, c in enumerate(text):
+        for close_at, c in enumerate(text):
             depth += (c == "(") - (c == ")")
             if depth == 0:
-                break
-        return text if text.startswith("(") and k == len(text) - 1 else f"({text})"
+                return text if text.startswith("(") and close_at == len(text) - 1 else f"({text})"
+        return f"({text})"
 
     def address(self, text: str) -> str:
         """The address of the lvalue text: the pointer itself for a dereference."""

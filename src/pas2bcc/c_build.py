@@ -222,7 +222,7 @@ def compile_unit(
     (work / f"{stem}.c").write_text(text, encoding="latin-1")
 
     def run(*argv: str) -> None:
-        result = subprocess.run(argv, capture_output=True, text=True)
+        result = subprocess.run(argv, capture_output=True, text=True, check=False)
         if result.returncode:
             log = work / f"{stem}.log"
             detail = result.stdout + result.stderr + (log.read_text(errors="replace") if log.is_file() else "")
@@ -310,7 +310,7 @@ def record_keepers(
                 continue
             chain = [location] if fixup.relocation_type & 4 else list(walk_fixup_chain(raw, location))
             owners = [next((a for lo, hi, a in ranges if lo <= site < hi), None) for site in chain]
-            if all(owners):
+            if owners and all(o is not None for o in owners) and owners[0] is not None:
                 keep.add(owners[0])
     return keep
 
@@ -367,7 +367,8 @@ def check_edition(
     cfg = config if config is not None else load_config(root)
     editions = cfg.editions if cfg.editions else EDITIONS
     exe, map_file, defines = editions[name]
-    if missing := [p for p in (exe, map_file) if not (root / p).is_file()]:
+    exe_path, map_path = cfg.resolve(exe), cfg.resolve(map_file)
+    if missing := [str(p) for p in (exe_path, map_path) if not p.is_file()]:
         raise SystemExit(f"--edition {name} needs {', '.join(missing)}")
 
     def compiled(source: Path) -> tuple[Path, bytes]:
@@ -378,13 +379,13 @@ def check_edition(
 
     with ThreadPoolExecutor(cfg.compilers) as pool:
         objects = dict(zip(map(unit_of, sources), pool.map(compiled, sources), strict=True))
-    found = compare(root / exe, root / map_file, objects)
+    found = compare(exe_path, map_path, objects)
     for unit, rows in found.items():
         for routine, span in rows:
             print(f"  {unit}:{routine:32} " + (f"EXACT at {span.segment + 1:04X}:{span.start:04X}" if span else "diff"))
     total, same = sum(map(len, found.values())), sum(span is not None for rows in found.values() for _, span in rows)
     print(f"{name}: {same} of {total} routines match")
-    names, conflicts = name_conflicts(root / exe, objects, found)
+    names, conflicts = name_conflicts(exe_path, objects, found)
     print("\n".join([*conflicts, f"{names} names called or read, {len(conflicts)} conflicts"]))
     return same == total and not conflicts
 
@@ -486,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
                 local[first_byte] = segment, place
                 here = range(first_byte - start, stop - start)
                 tables[a].append(Routine(segment, place, code[here.start:here.stop],
-                                         [(p - here.start, *rest) for p, *rest in sites.get(name, []) if p in here], local,
+                                         [(p - here.start, callee, loc, rel) for p, callee, loc, rel in sites.get(name, []) if p in here], local,
                                          {p - here.start for p in relocated if p in here}))
             sites[name] = [f for f in sites.get(name, []) if f[0] < cut]
             everything[i] = name, (code[:cut], {p for p in relocated if p < cut}, start)
@@ -575,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = False
     for target in args.target or list(targets):
         key, exe = targets[target]
-        built = subprocess.run([*build_cmd, target], cwd=stage, env=env, capture_output=True, text=True, errors="replace")
+        built = subprocess.run([*build_cmd, target], cwd=stage, env=env, capture_output=True, text=True, errors="replace", check=False)
         if built.returncode:
             raise SystemExit(f"{build_cmd[0]} {target} failed:\n{(built.stdout + built.stderr)[-3000:]}")
         if target == "main" and linked_c:

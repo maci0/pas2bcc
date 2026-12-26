@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pas2bcc.pascal import Header, Routine, Unit, parse
 
@@ -131,7 +132,7 @@ class Program:
         self.public: dict[str, dict[str, Symbol]] = {}  # unit -> its interface names
         self.types_done: dict[int, Type] = {}
         self.externals: dict[str, Type] = {}
-        for name, unit in self.units.items():
+        for name in self.units:
             self.public[name], self.scopes[name] = {}, {}
         for name in self.uses_order():
             self.declare(name, self.units[name].interface, self.public[name], self.scopes[name])
@@ -189,13 +190,13 @@ class Program:
                 if public is not None:
                     public[s.name.lower()] = s
 
-    def type_of(self, unit: str, node: object, scope: dict, name: str = "") -> Type:
+    def type_of(self, unit: str, node: Any, scope: dict, name: str = "") -> Type:
         try:
             return self.build_type(unit, node, scope, name)
         except ValueError as e:  # an external constant in a bound: unknown until the oracle reads it
             return Type("unknown", 0, name=name or str(e))
 
-    def build_type(self, unit: str, node: object, scope: dict, name: str = "") -> Type:
+    def build_type(self, unit: str, node: Any, scope: dict, name: str = "") -> Type:
         kind = node[0]
         if kind == "name":
             return self.named(unit, node[1], scope)
@@ -315,7 +316,7 @@ class Program:
                 widest = max(widest, t.size)
         return offset + (offset & 1) if widest >= 2 and not packed else offset
 
-    def bounds(self, unit: str, node: object, scope: dict) -> tuple[int, int]:
+    def bounds(self, unit: str, node: Any, scope: dict) -> tuple[int, int]:
         if node[0] == "range":
             return self.const_int(unit, node[1], scope), self.const_int(unit, node[2], scope)
         t = self.type_of(unit, node, scope)
@@ -331,7 +332,7 @@ class Program:
             s = self.public[dotted.lower().partition(".")[0]].get(key)
         else:
             s = scope.get(key) or self.find_public(unit, key)
-        if s is not None and s.kind == "type":
+        if s is not None and s.kind == "type" and s.type is not None:
             return s.type
         if key in BUILTINS:
             return BUILTINS[key]
@@ -346,13 +347,13 @@ class Program:
                 return s
         return None
 
-    def const_int(self, unit: str, node: object, scope: dict) -> int:
+    def const_int(self, unit: str, node: Any, scope: dict) -> int:
         v = self.fold(unit, node, scope)
         if not isinstance(v, int):
             raise ValueError(f"not an integer constant: {node}")
         return v
 
-    def fold(self, unit: str, node: object, scope: dict) -> object:
+    def fold(self, unit: str, node: Any, scope: dict) -> Any:
         """A constant expression's value (int or str), or None."""
         kind = node[0]
         if kind == "num":

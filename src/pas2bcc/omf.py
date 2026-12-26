@@ -210,11 +210,11 @@ def fixup_targets(path: Path) -> dict[str, list[tuple[int, str, int, bool]]]:
                 offset = struct.unpack_from("<H", body, p)[0]
                 _, p = index_field(body, p + 2)
                 publics.append((seg, offset, name))
-    out = {}
+    out: dict[str, list[tuple[int, str, int, bool]]] = {}
     publics.sort()
     if publics and publics[0][1]:
         publics.insert(0, (publics[0][0], 0, LEADING))
     for i, (seg, offset, name) in enumerate(publics):
         end = publics[i + 1][1] if i + 1 < len(publics) and publics[i + 1][0] == seg else sizes.get(seg, 0)
-        out[name] = [(x - offset, *rest) for x, *rest in sites.get(seg, ()) if offset <= x < end]
+        out[name] = [(x - offset, target, loc, rel) for x, target, loc, rel in sites.get(seg, ()) if offset <= x < end]
     return out

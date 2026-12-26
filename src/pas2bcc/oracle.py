@@ -142,7 +142,7 @@ class Oracle:
         (work / "PROBE.DPR").write_text(text, encoding="latin-1")
         # DCC is a 16-bit DOS program in a Docker image; no in-process API exists
         subprocess.run(["docker", "run", "--rm", "-v", f"{work}:/work", "-w", "/work", "--entrypoint", "dcc",
-                        self.delphi_image, "-GD", "PROBE.DPR"], capture_output=True)
+                        self.delphi_image, "-GD", "PROBE.DPR"], capture_output=True, check=False)
         return (work / "PROBE.EXE").is_file() and (work / "PROBE.MAP").is_file()
 
 

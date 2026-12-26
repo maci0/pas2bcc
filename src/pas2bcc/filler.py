@@ -220,10 +220,14 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
     home: dict[tuple[int, int], str] = {}  # (segment, offset) -> lowercased game unit declaring the routine
     for unit in units.glob("*.PAS"):
         text = unit.read_bytes().decode("latin-1")
-        interface = text[:re.search(r"^implementation\b", text, re.I | re.M).start()].lower()
+        impl = re.search(r"^implementation\b", text, re.I | re.M)
+        interface = text[:impl.start()].lower() if impl is not None else ""
         for m in NAMED_ROUTINE.finditer(text):  # a filler may call a constructor or destructor too
             a = int(m.group(1), 16)
-            name = re.match(r"[\w.]+", text[m.end():]).group(0)
+            name_match = re.match(r"[\w.]+", text[m.end():])
+            if name_match is None:
+                continue
+            name = name_match.group(0)
             if "." in name or re.search(rf"\b(procedure|function)\s+{name.lower()}\b", interface):
                 home[((a >> 16) + 1, a & 0xFFFF)] = unit.stem.lower()
             else:  # implementation-only: visible in its own unit alone
@@ -234,7 +238,7 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
                if kind in (1, 2) or kind == 0 and (a, b) not in names}
     spelled = {name: name.replace("@", ".") for name in library}
     used = {path: used_units(path) for path, _ in candidates.values()}
-    probe_units = {u.lower(): u for u in PROBE_USES}
+    probe_units: dict[str, str] = {u.lower(): u for u in PROBE_USES}
     scopes = {path: tuple(probe_units[u] for u in ulist if u in probe_units) for path, ulist in used.items()}
     constructors = {name: name.split("@")[0] + ".Create" for name, (kind, _, _) in library.items()
                     if kind == 0 and "@" in name}
@@ -244,7 +248,8 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
     per_scope: dict[tuple[str, ...], tuple[dict, dict, dict]] = {}
     for scope in set(scopes.values()):
         ok = {name for name in library
-              if (oracle.get(("basm", spelled[name], scope)) or "").split(":")[0] == str(library[name][0])}
+              if isinstance(ans := oracle.get(("basm", spelled[name], scope)), str)
+              and ans.split(":")[0] == str(library[name][0])}
         reach = dict(callable_names)
         for name in ok:
             kind, a, b = library[name]
@@ -252,7 +257,7 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
                 reach.setdefault((a, b), spelled[name])
         imp = {library[name]: spelled[name] for name in ok if library[name][0] in (1, 2)}
         extra = {library[name][1]: create for name, create in sorted(constructors.items())
-                 if (oracle.get(("basm", create, scope)) or "").startswith("0:")}
+                 if isinstance(ans := oracle.get(("basm", create, scope)), str) and ans.startswith("0:")}
         per_scope[scope] = (reach, imp, extra)
     pushes: dict[tuple[int, int], list[bool]] = {}
     for _, routine in candidates.values():

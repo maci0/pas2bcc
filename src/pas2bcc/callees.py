@@ -62,7 +62,7 @@ def verify_callees(
             raise SystemExit(f"{obj.name} missing: run pas2bcc-build --check first")
         addresses = [int(a, 16) for a in C_ADDRESS.findall(source.read_text(encoding="latin-1"))]
         routines = sorted(read_omf(obj, leading=True).items(), key=lambda kv: kv[1][2])
-        if routines[0][0] == LEADING:
+        if routines and routines[0][0] == LEADING:
             addresses.insert(0, addresses[0] - len(routines[0][1][0]) - 1)  # never right before its routine: detached
         sites = fixup_targets(obj)
         object_starts = [start for _, (_, _, start) in routines]
@@ -71,12 +71,20 @@ def verify_callees(
         places = {i: table_places(image.seg_bytes(addresses[i + 1] >> 16), addresses[i + 1], routines[i + 1][1], object_starts[i + 1])
                   for i in detached}
 
-        def original(index: int, at: int) -> int:
+        def original(
+            index: int,
+            at: int,
+            *,
+            _detached: dict[int, int] = detached,
+            _addresses: list[int] = addresses,
+            _object_starts: list[int] = object_starts,
+            _places: dict[int, list[tuple[int, int, int]]] = places,
+        ) -> int:
             """The original's segment offset of position at in the object's routine index."""
-            if at < detached.get(index, at + 1):
-                return (addresses[index] & 0xFFFF) + at
-            at += object_starts[index]
-            return next(place + at - start for start, stop, place in places[index] if start <= at < stop)
+            if at < _detached.get(index, at + 1):
+                return (_addresses[index] & 0xFFFF) + at
+            at += _object_starts[index]
+            return next(place + at - start for start, stop, place in _places[index] if start <= at < stop)
 
         for number, (address, (name, (code, positions, _))) in enumerate(zip(addresses, routines, strict=True)):
             segment, offset = (address >> 16) + 1, address & 0xFFFF

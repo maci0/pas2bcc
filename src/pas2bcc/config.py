@@ -135,45 +135,56 @@ def load_config(root: Path | None = None) -> ProjectConfig:
     raw = _read_toml_section(resolved_root)
 
     c_root = _as_path(raw, "c_root", Path("src/c"), resolved_root)
-    c_include = _as_path(raw, "c_include", Path("src/c/include"), resolved_root)
+    c_include = _as_path(raw, "c_include", c_root / "include", resolved_root)
     pas_root = _as_path(raw, "pas_root", Path("src/main"), resolved_root)
     data_root = _as_path(raw, "data_root", Path("src/data"), resolved_root)
     work_dir = _as_path(raw, "work_dir", Path("build/c"), resolved_root)
     stage_dir = _as_path(raw, "stage_dir", Path(".scratch/c-build"), resolved_root)
-    cache_dir = _as_path(raw, "cache_dir", Path(".scratch/convert/listings"), resolved_root)
     convert_dir = _as_path(raw, "convert_dir", Path(".scratch/convert"), resolved_root)
-    oracle_cache = _as_path(raw, "oracle_cache", Path(".scratch/oracle/oracle.json"), resolved_root)
+    cache_dir = _as_path(raw, "cache_dir", convert_dir / "listings", resolved_root)
     oracle_work = _as_path(raw, "oracle_work", Path(".scratch/oracle"), resolved_root)
-    symbols_path = _as_path(raw, "symbols_path", Path("build/c/symbols.txt"), resolved_root)
+    oracle_cache = _as_path(raw, "oracle_cache", oracle_work / "oracle.json", resolved_root)
+    symbols_path = _as_path(raw, "symbols_path", work_dir / "symbols.txt", resolved_root)
     original_env = os.environ.get("PAS2BCC_ORIGINAL_EXE")
-    original_default = Path(original_env) if original_env else Path("original/holiday.exe")
-    original_exe = _as_path(raw, "original_exe", original_default, resolved_root)
+    if original_env:
+        p = Path(original_env)
+        original_exe = p if p.is_absolute() or resolved_root is None else resolved_root / p
+    else:
+        original_exe = _as_path(raw, "original_exe", Path("original/holiday.exe"), resolved_root)
     status_file = _as_path(raw, "status_file", Path("status.json"), resolved_root)
     build_script = _as_path(raw, "build_script", Path("build.sh"), resolved_root)
 
     entry_raw = raw.get("entry_dpr", "HOLIDAY.DPR")
     entry_dpr = None if entry_raw in (None, "") else str(entry_raw)
 
+    skip_raw = raw.get("skip_dirs")
     skip_dirs = (
-        frozenset(str(x) for x in raw["skip_dirs"])
-        if isinstance(raw.get("skip_dirs"), (list, tuple, set))
+        frozenset(str(x) for x in skip_raw)
+        if isinstance(skip_raw, (list, tuple, set))
         else DEFAULT_SKIP_DIRS
     )
+    excluded_raw = raw.get("excluded_units")
     excluded_units = (
-        frozenset(str(x).upper() for x in raw["excluded_units"])
-        if isinstance(raw.get("excluded_units"), (list, tuple, set))
+        frozenset(str(x).upper() for x in excluded_raw)
+        if isinstance(excluded_raw, (list, tuple, set))
         else DEFAULT_EXCLUDED_UNITS
     )
+    flags_raw = raw.get("borland_flags")
     borland_flags = (
-        tuple(str(x) for x in raw["borland_flags"])
-        if isinstance(raw.get("borland_flags"), (list, tuple))
+        tuple(str(x) for x in flags_raw)
+        if isinstance(flags_raw, (list, tuple))
         else DEFAULT_BORLAND_FLAGS
     )
 
     borland_image = os.environ.get("PAS2BCC_BORLAND_IMAGE", str(raw.get("borland_image", DEFAULT_BORLAND_IMAGE)))
     watcom_image = os.environ.get("PAS2BCC_WATCOM_IMAGE", str(raw.get("watcom_image", DEFAULT_WATCOM_IMAGE)))
     delphi_image = os.environ.get("PAS2BCC_DELPHI_IMAGE", str(raw.get("delphi_image", DEFAULT_DELPHI_IMAGE)))
-    compilers = int(raw.get("compilers", 8))
+    comp_raw = raw.get("compilers", 8)
+    if isinstance(comp_raw, bool) or not isinstance(comp_raw, (int, str)):
+        raise ValueError(f"invalid compilers value: {comp_raw!r}")
+    compilers = int(comp_raw)
+    if compilers < 1:
+        raise ValueError(f"compilers must be >= 1, got {compilers}")
 
     return ProjectConfig(
         root=resolved_root,

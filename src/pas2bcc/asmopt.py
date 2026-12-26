@@ -695,7 +695,7 @@ def frame_array_index(lines: list[str]) -> list[str]:
         if parse(out[k + 1]) and re.fullmatch(r"\tmov\tword ptr ss:\[di(\+\d+)?\],0", out[k + 1]) and end == k + 2 and dead(out, end, {"ax"}):
             out[k + 1:k + 2] = ["\txor\tax,ax", out[k + 1][:-1] + "ax"]
             end += 1
-        out[k:end] = [re.sub(r"ss:\[di(?:\+(\d+))?\]", lambda g: f"[bp+di-{n - int(g[1] or 0)}]", x) for x in out[k + 1:end]]
+        out[k:end] = [re.sub(r"ss:\[di(?:\+(\d+))?\]", lambda g, _n=n: f"[bp+di-{_n - int(g[1] or 0)}]", x) for x in out[k + 1:end]]
         del out[i]
         return frame_array_index(out)
     return out
@@ -1004,7 +1004,7 @@ def _swapped_long_copy(out: list[str], i: int) -> bool:
             if ls and hs and ls[0] == hs[0] and hs[1] == ls[1] + 2 and dead(out, j + 2, {"ax", "dx"}):
                 swap = {"ax": "dx", "dx": "ax"}
                 for k in (i, i + 1, j, j + 1):
-                    out[k] = re.sub(r"\b(ax|dx)\b", lambda m: swap[m.group(1)], out[k])
+                    out[k] = re.sub(r"\b(ax|dx)\b", lambda m, _s=swap: _s[m.group(1)], out[k])
                 return True
         if s is None or LABEL.match(out[j]) or regs_in(out[j]) & {"ax", "al", "ah", "dx", "dl", "dh"}:
             return False
@@ -2424,7 +2424,7 @@ def stacked_field_value(lines: list[str]) -> list[str]:
                         and not regs_in(" ".join(r[1][1:])) & {"ax", "dx"}:
                     at -= 1
                 swap = {"ax": "dx", "dx": "ax"}
-                before[at:] = [re.sub(r"\b(ax|dx)\b", lambda g: swap[g[1]], x) for x in before[at:]]
+                before[at:] = [re.sub(r"\b(ax|dx)\b", lambda g, _s=swap: _s[g[1]], x) for x in before[at:]]
                 if [parse(x)[:1] + (parse(x)[1][0],) for x in before[at:at + 2]] == [("mov", "dx"), ("mov", "ax")]:
                     before[at:at + 2] = before[at + 1], before[at]
                 a, b = b, a
@@ -2966,7 +2966,7 @@ def unstored_with(lines: list[str], frame: int | None) -> list[str]:
         uses = {k for k, x in enumerate(out) if parse(x) and re.search(rf"\bbp\b[^\]]*-({slot}|{slot - 2})\]", x)}
         if left == frame or any(parse(out[k]) not in stores for k in uses):
             continue
-        out = [re.sub(r"(\bbp\b[^\]]*-)(\d+)\]", lambda m: f"{m[1]}{int(m[2]) - 4 * (int(m[2]) > slot)}]", x)
+        out = [re.sub(r"(\bbp\b[^\]]*-)(\d+)\]", lambda m, _slot=slot: f"{m[1]}{int(m[2]) - 4 * (int(m[2]) > _slot)}]", x)
                for k, x in enumerate(out) if k not in uses]
         left -= 4
     if left != frame:
@@ -4712,14 +4712,14 @@ def zero_word_store(body: list[str]) -> list[str]:
         def place(op: str) -> tuple[str, int] | None:  # (variable, byte offset) of a word store target
             m = re.fullmatch(r"word ptr (?:\[(\w+)([+-]\d+)?\]|(DGROUP:\w+)([+-]\d+)?|(DGROUP:\w+\[\w+)([+-]\d+)?\])", op)
             return (m[1] or m[3] or m[5], int(m[2] or m[4] or m[6] or 0)) if m else None
-        def half(j: int) -> bool:  # the other half of a LongInt constant stored to the same variable
+        def half(j: int, _q=q, _k=k) -> bool:  # the other half of a LongInt constant stored to the same variable
             if not 0 <= j < len(body) or not (r := parse(body[j])) or r[0] != "mov" or len(r[1]) != 2 \
-                    or not re.fullmatch(r"-?\d+", r[1][1]) or not q or len(q[1]) != 2:
+                    or not re.fullmatch(r"-?\d+", r[1][1]) or not _q or len(_q[1]) != 2:
                 return False
-            here, there = place(q[1][0]), place(r[1][0])
+            here, there = place(_q[1][0]), place(r[1][0])
             if here and there and there[1] == here[1] + 2 and 0 < int(r[1][1]) < 0x8000:
                 return False  # a whole number of 65536ths is rarer than two Word fields
-            return bool(here and there) and here[0] == there[0] and there[1] - here[1] == 2 * (k - j)  # Borland stores the high half first
+            return bool(here and there) and here[0] == there[0] and there[1] - here[1] == 2 * (_k - j)  # Borland stores the high half first
         element = q and q[0] == "mov" and re.fullmatch(r"word ptr DGROUP:(\w+\[(?:bx|di))([+-]\d+)?\]", q[1][0])
         r = parse(body[k + 1]) if k + 1 < len(body) else None
         if element and zero(line) and r and r[0] == "mov" and r[1][1:] == ["0"] and dead(body, k + 2, {"ax"}) \

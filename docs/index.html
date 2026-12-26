@@ -22,14 +22,13 @@
     }
     .app-window {
       width: min(940px, 100%);
-      position: static;
     }
-    .app-body {
-      padding: 8px;
+    .hero-frame,
+    .diagram-box {
+      padding: 4px;
+      background-color: var(--sys-desktop);
     }
     .hero-frame {
-      padding: 4px;
-      background: var(--sys-desktop);
       margin-bottom: 10px;
     }
     .hero-frame img,
@@ -40,7 +39,7 @@
     }
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
       gap: 10px;
       margin-top: 8px;
     }
@@ -56,10 +55,7 @@
       font-size: 11px;
     }
     .actions-row {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      align-items: center;
+      justify-content: flex-start;
       margin-top: 8px;
     }
     .diagram-stack {
@@ -67,31 +63,24 @@
       flex-direction: column;
       gap: 10px;
     }
-    .diagram-box {
-      padding: 4px;
-      background: var(--sys-desktop);
-    }
-    .table-wrap {
-      overflow-x: auto;
-      background: var(--sys-window);
-    }
-    .table-wrap .win2k-table {
-      width: 100%;
+    .modules-list td {
+      padding-block: 3px;
+      vertical-align: top;
     }
     .note {
       margin: 6px 0 0;
       line-height: 1.45;
     }
-    .spacer {
-      flex: 1;
+    #contrast-toggle {
+      margin-inline-start: auto;
     }
   </style>
 </head>
 <body>
-  <div class="win2k-window app-window" role="application" aria-labelledby="app-title">
+  <section class="win2k-window app-window" aria-labelledby="app-title">
     <header class="win2k-titlebar">
       <img src="vendor/win2kcss/icons/program.svg" width="16" height="16" alt="">
-      <span class="win2k-titlebar-text" id="app-title">pas2bcc v0.2.0 - Pascal to Borland C++ 3.1 Lowering Pipeline</span>
+      <h1 class="win2k-titlebar-text" id="app-title">pas2bcc v0.2.0 - Pascal to Borland C++ 3.1 Lowering Pipeline</h1>
       <div class="win2k-titlebar-buttons" aria-hidden="true">
         <span class="win2k-titlebar-btn win2k-minimize"></span>
         <span class="win2k-titlebar-btn win2k-maximize"></span>
@@ -100,26 +89,26 @@
     </header>
 
     <nav class="win2k-toolbar" aria-label="Project links">
+      <span class="win2k-gripper" aria-hidden="true"></span>
       <a class="win2k-tool" href="https://github.com/maci0/pas2bcc">
         <img src="vendor/win2kcss/icons/globe.svg" width="16" height="16" alt=""> GitHub
       </a>
       <a class="win2k-tool" href="https://github.com/maci0/pas2bcc/releases/tag/v0.2.0">
-        <img src="vendor/win2kcss/icons/run.svg" width="16" height="16" alt=""> v0.2.0 Release
+        <img src="vendor/win2kcss/icons/package.svg" width="16" height="16" alt=""> v0.2.0 Release
       </a>
       <a class="win2k-tool" href="https://github.com/maci0/holidaydecomp">
         <img src="vendor/win2kcss/icons/folder.svg" width="16" height="16" alt=""> Origin: holidaydecomp
       </a>
       <span class="win2k-separator"></span>
       <a class="win2k-tool" href="https://maci0.github.io/win2kcss/">
-        <img src="vendor/win2kcss/icons/view.svg" width="16" height="16" alt=""> Built with win2kcss
+        <img src="vendor/win2kcss/icons/logo.svg" width="16" height="16" alt=""> Built with win2kcss
       </a>
-      <span class="spacer"></span>
       <button type="button" class="win2k-tool" id="contrast-toggle" aria-pressed="false" data-tooltip="Toggle win2kcss accessible high-contrast mode">
-        <img src="vendor/win2kcss/icons/settings.svg" width="16" height="16" alt=""> High Contrast
+        <img src="vendor/win2kcss/icons/accessibility.svg" width="16" height="16" alt=""> High Contrast
       </button>
     </nav>
 
-    <main class="app-body">
+    <main class="win2k-content">
       <div class="win2k-tabs" role="tablist" aria-label="pas2bcc sections">
         <button type="button" class="win2k-tab" role="tab" id="t-overview" aria-selected="true" aria-controls="p-overview">Overview</button>
         <button type="button" class="win2k-tab" role="tab" id="t-diagrams" aria-selected="false" aria-controls="p-diagrams">Pipeline Diagrams</button>
@@ -149,7 +138,7 @@ C:\&gt; ruff check .
 All checks passed!
 C:\&gt; pytest -q
 695 passed</pre>
-            <div class="actions-row">
+            <div class="win2k-buttons actions-row">
               <a class="win2k-button win2k-default" href="https://github.com/maci0/pas2bcc">View on GitHub</a>
               <a class="win2k-button" href="https://github.com/maci0/pas2bcc/releases/tag/v0.2.0">Download v0.2.0</a>
             </div>
@@ -210,13 +199,13 @@ C:\&gt; pytest -q
       <section class="win2k-tab-page" role="tabpanel" id="p-modules" aria-labelledby="t-modules" hidden>
         <fieldset class="win2k-groupbox">
           <legend>Package Modules (click column headers to sort)</legend>
-          <div class="win2k-sunken table-wrap">
+          <div class="win2k-listview modules-list" tabindex="0" role="region" aria-label="Package modules">
             <table class="win2k-table">
               <thead>
                 <tr>
-                  <th><button type="button">Stage</button></th>
-                  <th><button type="button">Modules</button></th>
-                  <th><button type="button">Role</button></th>
+                  <th scope="col" aria-sort="ascending"><button type="button">Stage</button></th>
+                  <th scope="col"><button type="button">Modules</button></th>
+                  <th scope="col"><button type="button">Role</button></th>
                 </tr>
               </thead>
               <tbody>
@@ -294,13 +283,13 @@ defines = ["ENGLISH", "SPLICE"]</pre>
       </section>
     </main>
 
-    <footer class="win2k-statusbar" role="status">
-      <span class="win2k-statusbar-pane">pas2bcc v0.2.0 - Standalone 16-bit Pascal to Borland C++ 3.1 toolchain</span>
+    <footer class="win2k-statusbar">
+      <span class="win2k-statusbar-pane" role="status">pas2bcc v0.2.0 - Standalone 16-bit Pascal to Borland C++ 3.1 toolchain</span>
       <span class="win2k-statusbar-pane">695 tests passing</span>
       <span class="win2k-statusbar-pane">UI: win2kcss</span>
       <span class="win2k-grip" aria-hidden="true"></span>
     </footer>
-  </div>
+  </section>
 
   <script>
     const btn = document.getElementById("contrast-toggle");

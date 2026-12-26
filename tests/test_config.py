@@ -94,3 +94,19 @@ def test_program_respects_entry_dpr(tmp_path: Path) -> None:
     assert list(prog.units) == ["used"]
     prog_explicit = Program(tmp_path, entry_dpr="APP.DPR")
     assert list(prog_explicit.units) == ["used"]
+
+
+def test_load_config_env_precedence_derived_paths_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "pas2bcc.toml").write_text(
+        'c_root = "custom_c"\nwork_dir = "custom_work"\noriginal_exe = "from_toml.exe"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PAS2BCC_ORIGINAL_EXE", "from_env.exe")
+    cfg = load_config(tmp_path)
+    assert cfg.c_include == tmp_path.resolve() / "custom_c" / "include"
+    assert cfg.symbols_path == tmp_path.resolve() / "custom_work" / "symbols.txt"
+    assert cfg.original_exe == tmp_path.resolve() / "from_env.exe"
+
+    (tmp_path / "pas2bcc.toml").write_text("compilers = 0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="compilers"):
+        load_config(tmp_path)

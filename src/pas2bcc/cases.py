@@ -70,7 +70,7 @@ class Kind(str):
 class Types:
     """The types a flattened C file declares: enough to find the width of a `switch` selector."""
 
-    NOISE = {"const", "extern", "static", "NEAR", "FAR", "CDECL", "volatile", "far", "near", "typedef"}
+    NOISE = frozenset({"const", "extern", "static", "NEAR", "FAR", "CDECL", "volatile", "far", "near", "typedef"})
 
     def __init__(self, text: str) -> None:
         self.blank = masked(text)
@@ -237,7 +237,7 @@ class Types:
             text = macro[3][0]
             if macro[2] is not None:
                 values, i = self.arguments(macro[2], expression, i)
-                text = re.sub(r"\w+", lambda w: values.get(w[0], w[0]), text)
+                text = re.sub(r"\w+", lambda w, _v=values: _v.get(w[0], w[0]), text)
             out += self.expanded(text, at, depth + 1)
         return out + expression[i:]
 

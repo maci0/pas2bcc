@@ -70,12 +70,12 @@ def mnemonics(code: bytes) -> list[str]:
     return [re.sub(r"^(j\w+|l?call) .*|\[0x\w+\]|\[0\]", r"\1", " ".join(line.split()[1:])) for line in listing(code)]
 
 
-def addressed(program: Program) -> list[tuple[str, Routine]]:
-    out = []
+def addressed(program: Program) -> list[tuple[str, int, Routine]]:
+    out: list[tuple[str, int, Routine]] = []
     for name, unit in program.units.items():
         for r in unit.implementation:
             if isinstance(r, Routine) and r.address is not None:
-                out.append((name, r))
+                out.append((name, r.address, r))
     return out
 
 
@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     oracle = Oracle(work_dir / "oracle.json", work_dir / "probe", delphi_image=cfg.delphi_image)
     program = Program(cfg.pas_root, oracle=oracle, entry_dpr=entry_dpr)
     routines = addressed(program)
-    starts = sorted({r.address for _, r in routines})
+    starts = sorted({addr for _, addr, _ in routines})
     image = load_ne_image(original_exe)
     segments: dict[int, bytes] = {}
 
@@ -134,17 +134,17 @@ def main(argv: list[str] | None = None) -> int:
     results: dict[str, int] = collections.Counter()
     by_unit: dict[str, list] = collections.defaultdict(list)
     shared: dict[str, Output] = collections.defaultdict(Output)  # per unit: one struct name per record type
-    for unit, r in routines:
-        if (r.address in done) != args.converted or args.units and unit not in [u.lower() for u in args.units]:
+    for unit, addr, r in routines:
+        if (addr in done) != args.converted or args.units and unit not in [u.lower() for u in args.units]:
             continue
         out = shared[unit]
         try:
-            first = Translator(program, unit, r, out, is_far, literal=literals(r.address))
+            first = Translator(program, unit, r, out, is_far, literal=literals(addr))
             first.translate()
             variants = []
             alike, single = choice_vectors(first.points)
             for vectors in (alike, single):
-                spelled = [(c, Translator(program, unit, r, out, is_far, c, literals(r.address)).translate(), out) for c in vectors]
+                spelled = [(c, Translator(program, unit, r, out, is_far, c, literals(addr)).translate(), out) for c in vectors]
                 seen = {text for _, text, _ in variants}
                 for spelling in spelled:
                     if spelling[1] not in seen:
@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         except Unsupported as e:
             blocked[str(e)] += 1
             continue
-        ref = reference(r.address)
+        ref = reference(addr)
         del variants[max(1, MAX_CODE // max(1, len(ref))):]
         frame = f"/* FRAME {ref[1] | ref[2] << 8} */\n" if ref and ref[0] == ENTER else ""
         by_unit[unit].append((len(by_unit[unit]), r, variants, frame))
@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         for k, r, variants, _ in items:
             want = reference(r.address)
             verdict, shown, closest = "diff", None, -1.0
-            for v, (choices, text, _) in enumerate(variants):
+            for v, (_choices, text, _) in enumerate(variants):
                 hit = compiled.get(f"CV{k}_{v}")
                 if hit is None:
                     continue
