@@ -209,10 +209,17 @@
       <pre><code>git clone https://github.com/maci0/pas2bcc.git
 cd pas2bcc
 pip install -e ".[dev]"
+ruff check .
 pytest</code></pre>
       <p>
         For NE binary inspection and relocation comparison, install the optional
         <code>rebrew</code> extra: <code>pip install -e ".[rebrew,dev]"</code>.
+        Projects can configure paths, tool images, targets, and editions via
+        <code>pas2bcc.toml</code> or <code>PAS2BCC_ROOT</code>.
+      </p>
+      <p>
+        Installed CLI entry points: <code>pas2bcc-build</code>, <code>pas2bcc-convert</code>,
+        <code>pas2bcc-asmopt</code>, <code>pas2bcc-delphify</code>, and <code>pas2bcc-callees</code>.
       </p>
     </section>
 
@@ -223,10 +230,11 @@ pytest</code></pre>
           <tr><th>Module</th><th>Role</th></tr>
         </thead>
         <tbody>
+          <tr><td><code>config.py</code>, <code>sources.py</code>, <code>ne.py</code></td><td>Project config/root discovery, C source indexing, and lazy optional <code>rebrew</code> NE wrappers</td></tr>
           <tr><td><code>pascal.py</code>, <code>sema.py</code></td><td>Pascal lexer, parser, AST, and semantic analysis</td></tr>
           <tr><td><code>translate.py</code>, <code>convert.py</code></td><td>Pascal → C89 translator and variant-searching driver</td></tr>
           <tr><td><code>asmopt.py</code></td><td>Peephole assembly optimizer matching Borland Pascal / Delphi 1 codegen</td></tr>
-          <tr><td><code>c_build.py</code></td><td>End-to-end build, header inlining, compile, optimize, assemble, and link driver</td></tr>
+          <tr><td><code>c_build.py</code>, <code>filler.py</code></td><td>Build orchestration and Pascal/C unit-rewriting, filler, and literal helpers</td></tr>
           <tr><td><code>delphify.py</code>, <code>reach.py</code></td><td>Forward jump lengthening and OMF object patching for Delphi/BP linking</td></tr>
           <tr><td><code>omf.py</code>, <code>link.py</code></td><td>16-bit OMF record parsing, fixup masking, and symbol linking</td></tr>
           <tr><td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td><td>Multi-edition text placement, relocation target verification, and oracle checks</td></tr>
