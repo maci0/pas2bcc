@@ -42,11 +42,20 @@ def read_symbols(path: Path) -> dict[str, tuple[int, int, int]]:
 class Segment:
     """One code segment of the image: its stored bytes and its relocation records."""
 
-    def __init__(self, data: bytearray, file_offset: int, length: int) -> None:
+    def __init__(self, data: bytearray, file_offset: int, length: int, *, has_relocations: bool = True) -> None:
+        if file_offset < 0 or length < 0 or file_offset + length > len(data):
+            raise ValueError(f"segment {file_offset:#x}+{length:#x} exceeds image length {len(data):#x}")
         self.data, self.base, self.length = data, file_offset, length
         self.table = file_offset + length
-        count = struct.unpack_from("<H", data, self.table)[0]
-        self.records = [list(RECORD.unpack_from(data, self.table + 2 + i * 8)) for i in range(count)]
+        if has_relocations:
+            if self.table + 2 > len(data):
+                raise ValueError(f"segment at {file_offset:#x} has a truncated relocation count")
+            count = struct.unpack_from("<H", data, self.table)[0]
+            if self.table + 2 + count * 8 > len(data):
+                raise ValueError(f"segment at {file_offset:#x} has a truncated relocation table")
+            self.records = [list(RECORD.unpack_from(data, self.table + 2 + i * 8)) for i in range(count)]
+        else:
+            self.records = []
         walks = {i: self.walk(r[2]) for i, r in enumerate(self.records) if not r[1] & ADDITIVE}
         self.chains = {i: w for i, w in walks.items() if w is not None}
         self.added: dict[int, list[int]] = {}  # record index -> new chain sites
@@ -68,6 +77,8 @@ class Segment:
         return struct.unpack_from("<H", self.data, self.base + at)[0]
 
     def put(self, at: int, value: int) -> None:
+        if not (0 <= at <= self.length - 2):
+            raise ValueError(f"write at {at:#x} outside segment bounds 0..{self.length - 2:#x}")
         struct.pack_into("<H", self.data, self.base + at, value & 0xFFFF)
 
     def record(self, source: int, flags: int, target1: int, target2: int) -> int:
@@ -78,16 +89,26 @@ class Segment:
                          "in the DCC build to chain a C site into")
 
     def chain(self, index: int, site: int) -> None:
+        if not (0 <= site <= self.length - 2):
+            raise ValueError(f"chain site {site:#x} outside segment bounds 0..{self.length - 2:#x}")
         self.added.setdefault(index, []).append(site)
 
     def relink(self) -> None:
         """Drop each chain's sites inside rewritten spans and thread in the added ones in address order."""
+        unwalkable = set(self.added) - set(self.chains)
+        if unwalkable:
+            idx = min(unwalkable)
+            raise SystemExit(f"relocation record {idx} {self.records[idx]} is not a walkable chain")
         for index, chain in self.chains.items():
             head, sites = self.records[index][2], self.added.get(index, [])
             walk = [at for at in chain if not any(lo <= at < hi for lo, hi in self.spans)]
             if not walk and not sites:
                 raise SystemExit(f"relocation record {index} {self.records[index]} lost every site")
+            seen = set(walk)
             for site in sorted(sites):
+                if site in seen:
+                    raise SystemExit(f"duplicate relocation site {site:#x} in record {index}")
+                seen.add(site)
                 spot = next((k + 1 for k in range(len(walk)) if walk[k] < site
                              and (k + 1 == len(walk) or site < walk[k + 1])), 0)
                 walk.insert(spot, site)
@@ -133,7 +154,7 @@ def link_routine(seg: Segment, routine: Routine, symbols: dict[str, tuple[int, i
         at = start + position
         if location == LOCATION_OFFSET and kind == DS_OFFSET and segment_relative:
             seg.put(at, target + word)
-        elif location == LOCATION_OFFSET and not segment_relative and routine.code[position - 1] == NEAR_CALL:
+        elif location == LOCATION_OFFSET and not segment_relative and position >= 1 and routine.code[position - 1] == NEAR_CALL and kind == INTERNAL:
             if target_segment != routine.segment:
                 raise SystemExit(f"{at:#x}: near call into segment {target_segment}")
             seg.put(at, target - (at + 2))
@@ -142,10 +163,10 @@ def link_routine(seg: Segment, routine: Routine, symbols: dict[str, tuple[int, i
         elif location == LOCATION_SEGMENT and kind == INTERNAL:  # its selector
             seg.put(at, 0)
             seg.chain(seg.record(SOURCE_SELECTOR, 0, target_segment, 0), at)
-        elif location == LOCATION_FAR_POINTER and routine.code[position - 1] == FAR_CALL and kind == INTERNAL:
+        elif location == LOCATION_FAR_POINTER and position >= 1 and routine.code[position - 1] == FAR_CALL and kind == INTERNAL:
             seg.put(at, target)
             seg.chain(seg.record(SOURCE_SELECTOR, 0, target_segment, 0), at + 2)
-        elif location == LOCATION_FAR_POINTER and routine.code[position - 1] == FAR_CALL and kind in (1, 2):
+        elif location == LOCATION_FAR_POINTER and position >= 1 and routine.code[position - 1] == FAR_CALL and kind in (1, 2):
             seg.put(at + 2, 0)
             seg.chain(seg.record(SOURCE_FAR_POINTER, kind, target_segment, target), at)
         else:

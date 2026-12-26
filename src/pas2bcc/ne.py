@@ -265,8 +265,7 @@ def read_segment_fixups(
     ):
         fixup = NeFixup(source & 0x0F, flags, target1, target2, bool(flags & ADDITIVE_FLAG))
         if fixup.additive:
-            addend_size = 1 if fixup.source == SOURCE_LOW_BYTE else 2
-            if location + addend_size <= len(raw):
+            if location + fixup.width <= len(raw):
                 fixups[location] = fixup
             continue
         for site in walk_fixup_chain(raw, location):

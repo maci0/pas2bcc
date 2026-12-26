@@ -10,7 +10,9 @@ import capstone
 
 JCC_REACH, JMP_REACH = 124, 126
 INVERSE = {"je": "jne", "jne": "je", "jl": "jge", "jge": "jl", "jg": "jle", "jle": "jg",
-           "jb": "jae", "jae": "jb", "ja": "jbe", "jbe": "ja"}
+           "jb": "jae", "jae": "jb", "ja": "jbe", "jbe": "ja",
+           "js": "jns", "jns": "js", "jo": "jno", "jno": "jo", "jp": "jnp", "jnp": "jp"}
+_REGS = frozenset({"ax", "bx", "cx", "dx", "si", "di", "sp", "bp"})
 JUMP = re.compile(r"^\t(j\w+)\t(?:short |near ptr )?(@?[\w@]+)$")
 
 
@@ -28,11 +30,12 @@ def widen(asm: str, routines: dict[str, bytes]) -> str | None:
         if m := re.match(r"([\w@]+)\tproc\b", line):
             jumps = _jumps(routines.get(m.group(1), b""))
         m = JUMP.match(line)
-        if m and jumps and (m.group(1) in INVERSE or m.group(1) == "jmp"):
+        if m and jumps and (m.group(1) in INVERSE or m.group(1) == "jmp") and m.group(2).lower() not in _REGS:
             op, target = m.groups()
             at = jumps.pop(0)
             if at.mnemonic == INVERSE.get(op):  # wasm wrote `j!cc over; jmp target`
-                jumps.pop(0)
+                if jumps:
+                    jumps.pop(0)
             elif at.mnemonic != op:
                 raise ValueError(f"{line!r} was assembled as {at.mnemonic} {at.op_str}")
             else:

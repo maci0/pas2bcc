@@ -29,6 +29,7 @@ class Type:
     properties: dict[str, tuple] = field(default_factory=dict)
     is_object: bool = False  # `object` (static) rather than `class` (always a pointer)
     of_object: bool = False  # method pointer
+    is_subrange: bool = False
     header: Header | None = None  # procedural type
     members: list = field(default_factory=list)  # unresolved class member decls
     vmt_offset: int | None = None  # byte offset of near VMT word in a static `object`
@@ -110,6 +111,10 @@ BUILTINS = {
     "tpoint": Type("record", 4, name="TPoint", fields={"x": (0, INTEGER), "y": (2, INTEGER)}),
     "trect": Type("record", 8, name="TRect", fields={"left": (0, INTEGER), "top": (2, INTEGER),
                                                   "right": (4, INTEGER), "bottom": (6, INTEGER)}),
+    "trgbquad": Type("record", 4, name="TRGBQuad", fields={"rgbblue": (0, BYTE), "rgbgreen": (1, BYTE),
+                                                           "rgbred": (2, BYTE), "rgbreserved": (3, BYTE)}),
+    "trgbtriple": Type("record", 3, name="TRGBTriple", fields={"rgbtblue": (0, BYTE), "rgbtgreen": (1, BYTE),
+                                                               "rgbtred": (2, BYTE)}),
     "prect": Type("pointer", 4, name="PRect"),
     "tmethod": Type("record", 8, name="TMethod", fields={"code": (0, POINTER), "data": (4, POINTER)}),
     "tsearchrec": Type("record", 44, name="TSearchRec", fields={
@@ -136,7 +141,9 @@ BUILTINS = {
         "EInvalidOperation", "EOutOfResources", "EOutOfMemory", "EInOutError", "EStreamError",
         "EFOpenError", "EFCreateError", "EAbort", "EOSError", "EInvalidGraphic", "EInvalidGraphicOperation",
         "TBitmapInfoHeader", "PBitmapInfoHeader", "TBitmapInfo", "PBitmapInfo", "TBitmapCoreHeader", "TBitmapFileHeader",
-        "TImageDosHeader", "PImageDosHeader", "PImageNtHeaders", "TImageSectionHeader", "PImageSectionHeader", "TMetaFilePict", "PMetaFilePict",
+        "TImageDosHeader", "PImageDosHeader", "TImageNtHeaders", "PImageNtHeaders",
+        "TImageFileHeader", "PImageFileHeader", "TImageOptionalHeader", "PImageOptionalHeader",
+        "TImageSectionHeader", "PImageSectionHeader", "TMetaFilePict", "PMetaFilePict",
         "TLogPalette", "PLogPalette", "TPaletteEntry", "TLogFont", "TLogBrush", "TLogPen",
         "TFiler", "TProcessInformation", "TStartupInfo", "TSecurityAttributes",
         "TMessage", "TWMMouse", "TWMMouseWheel", "TWMKey", "TWMNCHitTest", "TWMSize",
@@ -428,6 +435,8 @@ class Program:
         self.classes: list = []  # (class type, unit, scope): laid out after all units are declared
         self.laid: set[int] = set()  # ids of the classes laid out; self.classes keeps them alive
         self.laid_classes = 0  # leading entries of self.classes laid out
+        self._forward_classes: set[int] = set()
+        self._in_interface: set[str] = set()
         excluded = {name.lower() for name in exclude}
         files: dict[str, Path] = {}
         for folder in (directory, *search_paths):
@@ -443,11 +452,11 @@ class Program:
             if candidate.is_file():
                 dpr = candidate
         else:
-            dprs = sorted(directory.glob("*.DPR"))
+            dprs = sorted({p.resolve(): p for pat in ("*.DPR", "*.dpr") for p in directory.glob(pat)}.values())
             if len(dprs) == 1:
                 dpr = dprs[0]
-            elif (directory / "HOLIDAY.DPR").is_file():
-                dpr = directory / "HOLIDAY.DPR"
+            else:
+                dpr = next((p for p in dprs if p.name.lower() == "holiday.dpr"), None)
         if dpr is not None:
             prog_u = parse(dpr.read_bytes().decode("latin-1"), defines, dpr.parent)
             self.program_unit = prog_u
@@ -472,7 +481,11 @@ class Program:
         for name in self.units:
             self.public[name], self.scopes[name] = {}, {}
         for name in self.uses_order():
-            self.declare(name, self.units[name].interface, self.public[name], self.scopes[name])
+            self._in_interface.add(name)
+            try:
+                self.declare(name, self.units[name].interface, self.public[name], self.scopes[name])
+            finally:
+                self._in_interface.discard(name)
         for name, unit in self.units.items():
             merged: dict[str, Symbol] = {}
             for used in unit.uses:
@@ -488,13 +501,14 @@ class Program:
     def uses_order(self) -> list[str]:
         """Units with each after the units its interface uses (interface uses cannot be circular)."""
         order: list[str] = []
+        visiting: set[str] = set()
         def visit(name: str) -> None:
-            if name in order or name not in self.units:
+            if name in order or name in visiting or name not in self.units:
                 return
-            order.append(name)  # placeholder against cycles through implementation uses
-            order.remove(name)
+            visiting.add(name)
             for used in self.units[name].interface_uses:
                 visit(used.lower())
+            visiting.discard(name)
             if name not in order:
                 order.append(name)
         for name in self.units:
@@ -503,6 +517,7 @@ class Program:
 
     # ---- declarations
     def declare(self, unit: str, decls: list, public: dict | None, scope: dict, local: bool = False) -> None:
+        local_syms: set[str] = set()
         for d in decls:
             entries: list[Symbol] = []
             if isinstance(d, (Routine, Header)):
@@ -510,7 +525,8 @@ class Program:
                 if "." in header.name:
                     continue  # a method body: reached through its class
                 key = header.name.lower()
-                if key in scope and isinstance(d, Routine):
+                if key in scope and scope[key].kind == "routine" and isinstance(d, Routine) \
+                        and (not local or key in local_syms):
                     prev = scope[key].value
                     if isinstance(prev, Header):
                         if not d.header.params and prev.params:
@@ -529,41 +545,45 @@ class Program:
                 entries.append(Symbol("routine", header.name, unit, value=d))
             elif d[0] == "const":
                 entries.append(Symbol("const" if d[2] is None else "var", d[1], unit,
-                                      type=self.type_of(unit, d[2], scope) if d[2] is not None else None, value=d[3]))
+                                      type=self.type_of(unit, d[2], scope, public=public) if d[2] is not None else None,
+                                      value=d[3]))
             elif d[0] == "type":
                 existing = scope.get(d[1].lower())
-                if isinstance(d[2], tuple) and d[2][0] == "class" and existing is not None \
+                if not local and isinstance(d[2], tuple) and d[2][0] == "class" and existing is not None \
                         and existing.kind == "type" and existing.type is not None \
-                        and existing.type.kind == "class" and not existing.type.members and existing.type.parent is None:
+                        and id(existing.type) in self._forward_classes:
                     # Complete a forward class declaration in place so earlier references see its fields/methods.
                     t = existing.type
+                    self._forward_classes.discard(id(t))
                     t.size = 0 if d[2][3] == "object" else 4
                     t.is_object = d[2][3] == "object"
                     t.parent = self.named(unit, d[2][1], scope) if d[2][1] else None
                     t.members = d[2][2]
                     self.classes.append((t, unit, scope))
+                    if t.is_object:
+                        self._lay_class(t, unit, scope, {id(c): (u, s) for c, u, s in self.classes})
                 else:
-                    t = self.type_of(unit, d[2], scope, d[1])
+                    t = self.type_of(unit, d[2], scope, d[1], public=public)
                 entries.append(Symbol("type", d[1], unit, type=t))
-                if t.kind == "enum" and isinstance(d[2], tuple) and d[2][0] == "enum":
-                    for i, member in enumerate(d[2][1]):
-                        entries.append(Symbol("const", member, unit, type=t, value=("num", i)))
             elif d[0] == "var":
-                t = self.type_of(unit, d[2], scope)
+                t = self.type_of(unit, d[2], scope, public=public)
                 for n in d[1]:
                     entries.append(Symbol("var", n, unit, type=t, absolute=d[3], value=d[4]))
             for s in entries:
-                scope[s.name.lower()] = s
+                k = s.name.lower()
+                scope[k] = s
+                if local:
+                    local_syms.add(k)
                 if public is not None:
-                    public[s.name.lower()] = s
+                    public[k] = s
 
-    def type_of(self, unit: str, node: Any, scope: dict, name: str = "") -> Type:
+    def type_of(self, unit: str, node: Any, scope: dict, name: str = "", public: dict | None = None) -> Type:
         try:
-            return self.build_type(unit, node, scope, name)
+            return self.build_type(unit, node, scope, name, public=public)
         except ValueError as e:  # an external constant in a bound: unknown until the oracle reads it
             return Type("unknown", 0, name=name or str(e))
 
-    def build_type(self, unit: str, node: Any, scope: dict, name: str = "") -> Type:
+    def build_type(self, unit: str, node: Any, scope: dict, name: str = "", public: dict | None = None) -> Type:
         kind = node[0]
         if kind == "name":
             return self.named(unit, node[1], scope)
@@ -573,7 +593,9 @@ class Program:
             self.pending.append((t, unit, target, scope))  # targets may be declared later in the section
             return t
         if kind == "array":
-            elem = self.type_of(unit, node[2], scope)
+            elem = self.type_of(unit, node[2], scope, public=public)
+            if elem.is_object and id(elem) not in self.laid:
+                self._lay_if_registered(elem)
             if not node[1]:  # Delphi dynamic array (`array of T`)
                 return Type("array", 4, target=elem, name=name, lo=0, hi=-1)
             t = elem
@@ -584,16 +606,20 @@ class Program:
             return t
         if kind == "record":
             t = Type("record", 0, name=name)
-            t.size = self.layout(unit, node[1], scope, t.fields, 0, packed=node[2])
+            t.size = self.layout(unit, node[1], scope, t.fields, 0, packed=node[2], public=public)
             return t
         if kind == "class":
             t = Type("class", 0 if node[3] == "object" else 4, name=name, is_object=node[3] == "object")
             t.parent = self.named(unit, node[1], scope) if node[1] else None
             t.members = node[2]
             self.classes.append((t, unit, scope))
+            if t.is_object:
+                self._lay_class(t, unit, scope, {id(c): (u, s) for c, u, s in self.classes})
             return t
         if kind == "forward_class":
-            return Type("class", 4, name=name)
+            t = Type("class", 4, name=name)
+            self._forward_classes.add(id(t))
+            return t
         if kind == "classref":
             return Type("classref", 4, name=name)
         if kind == "set":
@@ -603,111 +629,141 @@ class Program:
             n = self.const_int(unit, node[1], scope)
             return Type("string", n + 1, hi=n, name=name)
         if kind == "enum":
-            return Type("enum", 1 if len(node[1]) <= 256 else 2, name=name, hi=len(node[1]) - 1)
+            t = Type("enum", 1 if len(node[1]) <= 256 else 2, name=name, hi=len(node[1]) - 1)
+            for i, member in enumerate(node[1]):
+                sym = Symbol("const", member, unit, type=t, value=("num", i))
+                scope[member.lower()] = sym
+                if public is not None:
+                    public[member.lower()] = sym
+            return t
         if kind == "range":
             lo, hi = self.const_int(unit, node[1], scope), self.const_int(unit, node[2], scope)
-            size = 1 if -128 <= lo and hi <= 255 else 2 if -32768 <= lo and hi <= 65535 else 4
-            return Type("int", size, signed=lo < 0, name=name, lo=lo, hi=hi)
+            size = (
+                1 if (0 <= lo and hi <= 255) or (-128 <= lo and hi <= 127)
+                else 2 if (0 <= lo and hi <= 65535) or (-32768 <= lo and hi <= 32767)
+                else 4
+            )
+            return Type("int", size, signed=lo < 0, name=name, lo=lo, hi=hi, is_subrange=True)
         if kind == "proc":
             return Type("proc", 8 if node[2] else 4, name=name, header=node[1], of_object=node[2])
         if kind == "file":
             return Type("file", 128, name=name)
         if kind == "open":
-            return Type("array", 0, target=self.type_of(unit, node[1], scope), name=name, lo=0, hi=-1)
+            return Type("array", 0, target=self.type_of(unit, node[1], scope, public=public), name=name, lo=0, hi=-1)
         raise ValueError(f"type node {kind}")
+
+    def _lay_if_registered(self, t: Type) -> None:
+        owners = {id(c): (u, s) for c, u, s in self.classes}
+        if id(t) in owners:
+            self._lay_class(t, *owners[id(t)], owners)
+
+    def _lay_class(self, t: Type, unit: str, scope: dict, owners: dict[int, tuple[str, dict]]) -> None:
+        if id(t) in self.laid:
+            return
+        self.laid.add(id(t))
+        base = 0
+        if t.parent is not None:
+            if t.parent.kind == "class" and id(t.parent) in owners:
+                self._lay_class(t.parent, *owners[id(t.parent)], owners)
+                base = t.parent.lo  # instance size kept in lo
+                t.fields.update(t.parent.fields)
+                t.methods.update(t.parent.methods)
+                t.properties.update(t.parent.properties)
+                if t.is_object:
+                    t.vmt_offset = t.parent.vmt_offset
+                    t.vmt_slots = dict(t.parent.vmt_slots)
+            else:  # an external (VCL) parent: oracle, explicit override, or built-in Delphi 1 VCL size
+                size = self.oracle.get(("instance", t.parent.name)) if self.oracle is not None else None
+                if not isinstance(size, int):
+                    key = t.parent.name.lower()
+                    size = self.external_sizes.get(key, VCL_INSTANCE_SIZES.get(key))
+                base = size if isinstance(size, int) else -1
+        elif not t.is_object:
+            base = 4  # TObject: the VMT pointer
+        fields = [m for m in t.members if isinstance(m, tuple) and m[0] == "field"]
+        if base >= 0:
+            t.lo = self.layout(unit, [(m[1], m[2]) for m in fields], scope, t.fields, base, packed=t.is_object)
+        else:
+            t.lo = -1
+            t.fields.update({n.lower(): (None, self.type_of(unit, m[2], scope)) for m in fields for n in m[1]})
+        owner = t.name
+        has_vmt_trigger = False
+        next_slot = (max(t.vmt_slots.values()) + 4) if t.vmt_slots else 0x08
+        for m in t.members:
+            if isinstance(m, Header):
+                mkey = m.name.lower()
+                t.methods[mkey] = (m, owner)
+                is_virt = any(d in ("virtual", "dynamic", "override") for d in m.directives)
+                if t.is_object and (is_virt or m.kind == "constructor"):
+                    has_vmt_trigger = True
+                if t.is_object and is_virt and mkey not in t.vmt_slots:
+                    t.vmt_slots[mkey] = next_slot
+                    next_slot += 4
+            elif m[0] == "property":
+                t.properties[m[1].lower()] = (m[2], m[3], owner)
+        if t.is_object:
+            if t.vmt_offset is None and has_vmt_trigger:
+                t.vmt_offset = t.lo
+                t.lo += 2
+            t.size = t.lo
 
     def resolve_pending(self) -> None:
         while self.pending:
             t, unit, target, scope = self.pending.pop()
             t.target = self.type_of(unit, target, scope)
         owners = {id(c): (u, s) for c, u, s in self.classes}
-        def lay(t: Type, unit: str, scope: dict) -> None:
-            if id(t) in self.laid:
-                return
-            self.laid.add(id(t))
-            base = 0
-            if t.parent is not None:
-                if t.parent.kind == "class" and id(t.parent) in owners:
-                    lay(t.parent, *owners[id(t.parent)])
-                    base = t.parent.lo  # instance size kept in lo
-                    t.fields.update(t.parent.fields)
-                    t.methods.update(t.parent.methods)
-                    t.properties.update(t.parent.properties)
-                    if t.is_object:
-                        t.vmt_offset = t.parent.vmt_offset
-                        t.vmt_slots = dict(t.parent.vmt_slots)
-                else:  # an external (VCL) parent: oracle, explicit override, or built-in Delphi 1 VCL size
-                    size = self.oracle.get(("instance", t.parent.name)) if self.oracle is not None else None
-                    if not isinstance(size, int):
-                        key = t.parent.name.lower()
-                        size = self.external_sizes.get(key, VCL_INSTANCE_SIZES.get(key))
-                    base = size if isinstance(size, int) else -1
-            elif not t.is_object:
-                base = 4  # TObject: the VMT pointer
-            fields = [m for m in t.members if isinstance(m, tuple) and m[0] == "field"]
-            if base >= 0:
-                t.lo = self.layout(unit, [(m[1], m[2]) for m in fields], scope, t.fields, base, packed=t.is_object)
-            else:
-                t.lo = -1
-                t.fields.update({n.lower(): (None, self.type_of(unit, m[2], scope)) for m in fields for n in m[1]})
-            owner = t.name
-            has_vmt_trigger = False
-            next_slot = (max(t.vmt_slots.values()) + 4) if t.vmt_slots else 0x08
-            for m in t.members:
-                if isinstance(m, Header):
-                    mkey = m.name.lower()
-                    t.methods[mkey] = (m, owner)
-                    is_virt = any(d in ("virtual", "dynamic", "override") for d in m.directives)
-                    if t.is_object and (is_virt or m.kind == "constructor"):
-                        has_vmt_trigger = True
-                    if t.is_object and is_virt and mkey not in t.vmt_slots:
-                        t.vmt_slots[mkey] = next_slot
-                        next_slot += 4
-                elif m[0] == "property":
-                    t.properties[m[1].lower()] = (m[2], m[3], owner)
-            if t.is_object:
-                if t.vmt_offset is None and has_vmt_trigger:
-                    t.vmt_offset = t.lo
-                    t.lo += 2
-                t.size = t.lo
         for t, unit, scope in self.classes[self.laid_classes:]:
-            lay(t, unit, scope)
+            self._lay_class(t, unit, scope, owners)
         self.laid_classes = len(self.classes)
         while self.pending:
             t, unit, target, scope = self.pending.pop()
             t.target = self.type_of(unit, target, scope)
 
-    def layout(self, unit: str, field_list: list, scope: dict, out: dict, offset: int, packed: bool = False) -> int:
-        """Lay field_list out from offset into out; the end offset. A packed record has no alignment."""
+    def _layout_part(
+        self, unit: str, field_list: list, scope: dict, out: dict, offset: int, packed: bool, public: dict | None,
+    ) -> tuple[int, int]:
         place = (lambda o, t: o) if packed else align
         widest = 0
         for entry in field_list:
             if entry[0] == "variant":
                 _, tag, tag_type, arms = entry
                 if tag:
-                    t = self.type_of(unit, tag_type, scope)
+                    t = self.type_of(unit, tag_type, scope, public=public)
                     offset = place(offset, t)
                     out[tag.lower()] = (offset, t)
                     offset += t.size
+                    widest = max(widest, t.size)
                 start, end = offset, offset
                 for arm in arms:
-                    end = max(end, self.layout(unit, arm, scope, out, start, packed))
+                    arm_end, arm_wide = self._layout_part(unit, arm, scope, out, start, packed, public)
+                    end = max(end, arm_end)
+                    widest = max(widest, arm_wide)
                 offset = end
                 continue
             names, node = entry
-            t = self.type_of(unit, node, scope)
+            t = self.type_of(unit, node, scope, public=public)
+            if t.is_object and id(t) not in self.laid:
+                self._lay_if_registered(t)
             for n in names:
                 offset = place(offset, t)
                 out[n.lower()] = (offset, t)
                 offset += t.size
                 widest = max(widest, t.size)
-        return offset + (offset & 1) if widest >= 2 and not packed else offset
+        return offset, widest
+
+    def layout(
+        self, unit: str, field_list: list, scope: dict, out: dict, offset: int, packed: bool = False,
+        public: dict | None = None,
+    ) -> int:
+        """Lay field_list out from offset into out; the end offset. A packed record has no alignment."""
+        end, widest = self._layout_part(unit, field_list, scope, out, offset, packed, public)
+        return end + (end & 1) if widest >= 2 and not packed else end
 
     def bounds(self, unit: str, node: Any, scope: dict) -> tuple[int, int]:
         if node[0] == "range":
             return self.const_int(unit, node[1], scope), self.const_int(unit, node[2], scope)
         t = self.type_of(unit, node, scope)
-        if t.kind == "enum" or t.kind == "int" and t.hi:
+        if t.kind == "enum" or (t.kind == "int" and t.is_subrange):
             return t.lo, t.hi
         if t.kind in ("bool", "char") or t.kind == "int" and t.size == 1:
             return (0, 1) if t.kind == "bool" else (-128, 127) if t.signed else (0, 255)
@@ -717,10 +773,10 @@ class Program:
         key = dotted.lower().rpartition(".")[2]
         if "." in dotted:
             prefix = dotted.lower().partition(".")[0]
-            if prefix in self.public:
+            if prefix == unit:
+                s = self.scopes[unit].get(key)
+            elif prefix in self.public:
                 s = self.public[prefix].get(key)
-            elif prefix == unit:
-                s = scope.get(key)
             else:
                 if prefix in ("wintypes", "windows") and key == "tbitmap":
                     ext_key = f"{prefix}.{key}"
@@ -743,6 +799,12 @@ class Program:
         return self.externals[key]
 
     def find_public(self, unit: str, key: str) -> Symbol | None:
+        if unit in self._in_interface:
+            for name in reversed(self.units[unit].interface_uses):
+                s = self.public.get(name.lower(), {}).get(key)
+                if s is not None:
+                    return s
+            return None
         vis = self._visible_public.get(unit)
         if vis is not None:
             return vis.get(key)
@@ -758,137 +820,216 @@ class Program:
             raise ValueError(f"not an integer constant: {node}")
         return v
 
-    def fold(self, unit: str, node: Any, scope: dict) -> Any:
-        """A constant expression's value (int or str), or None."""
+    def _lookup_qualified(self, unit: str, prefix: str, member: str) -> Symbol | None:
+        ukey, mkey = prefix.lower(), member.lower()
+        if ukey == unit:
+            return self.scopes[unit].get(mkey)
+        if ukey in self.public:
+            return self.public[ukey].get(mkey)
+        return None
+
+    def _fold(self, unit: str, node: Any, scope: dict, seen: frozenset[int]) -> tuple[str, Any] | None:
+        """Fold a constant expression to `(tag, value)` where tag is `int|bool|char|str|float`, or None."""
         kind = node[0]
         if kind == "num":
-            return node[1]
+            return ("float" if isinstance(node[1], float) else "int"), node[1]
         if kind == "str":
-            return ord(node[1]) if len(node[1]) == 1 else node[1]
-        if kind == "field" and node[1][0] == "name" and node[1][1].lower() in self.public:
-            s = self.public[node[1][1].lower()].get(node[2].lower())
-            return self.fold(s.unit, s.value, self.scopes[s.unit]) if s is not None and s.kind == "const" else None
+            return ("char" if len(node[1]) == 1 else "str"), node[1]
+        if kind == "field" and node[1][0] == "name":
+            s = self._lookup_qualified(unit, node[1][1], node[2])
+            if s is not None and s.kind == "const" and id(s) not in seen:
+                return self._fold(s.unit, s.value, self.scopes[s.unit], seen | {id(s)})
+            return None
         if kind == "name":
             key = node[1].lower()
             s = scope.get(key) or self.find_public(unit, key)
             if s is not None and s.kind == "const":
-                return self.fold(s.unit, s.value, self.scopes[s.unit])
+                if id(s) in seen:
+                    return None
+                next_scope = scope if (s.unit == unit and key in scope) else self.scopes[s.unit]
+                res = self._fold(s.unit, s.value, next_scope, seen | {id(s)})
+                if res is not None and s.type is not None and s.type.kind == "bool" and res[0] == "int":
+                    return ("bool", int(bool(res[1])))
+                return res
             if key in BUILTIN_CONSTS:
-                return BUILTIN_CONSTS[key][0]
-            return {"true": 1, "false": 0, "maxint": 32767, "maxlongint": 2147483647}.get(key)
-        if kind == "un":
-            v = self.fold(unit, node[2], scope)
-            if v is None:
-                return None
-            if node[1] == "-" and isinstance(v, (int, float)):
-                return -v
-            return ~v if isinstance(v, int) else None
-        if kind == "bin":
-            a, b = self.fold(unit, node[2], scope), self.fold(unit, node[3], scope)
-            if node[1] == "+":
-                if isinstance(a, str) and isinstance(b, int) and node[3][0] == "str" and len(node[3][1]) == 1:
-                    b = node[3][1]
-                if isinstance(b, str) and isinstance(a, int) and node[2][0] == "str" and len(node[2][1]) == 1:
-                    a = node[2][1]
-                if isinstance(a, str) and isinstance(b, str):
-                    return a + b
-            if isinstance(a, (int, float)) and isinstance(b, (int, float)) and (isinstance(a, float) or isinstance(b, float) or node[1] == "/"):
-                if node[1] == "/":
-                    return (a / b) if b else None
-                fops = {"+": a + b, "-": a - b, "*": a * b}
-                return fops.get(node[1])
-            if not isinstance(a, int) or not isinstance(b, int):
-                return None
-            op = node[1]
-            if op == "+":
-                return a + b
-            if op == "-":
-                return a - b
-            if op == "*":
-                return a * b
-            if op == "div":
-                return int(a / b) if b else None
-            if op == "mod":
-                return a % b if b else None
-            if op == "and":
-                return a & b
-            if op == "or":
-                return a | b
-            if op == "xor":
-                return a ^ b
-            if op == "shl":
-                return (a << b) if 0 <= b <= 64 else None
-            if op == "shr":
-                return (a >> b) if 0 <= b <= 64 else None
-            if op == "=":
-                return int(a == b)
-            if op == "<>":
-                return int(a != b)
-            if op == "<":
-                return int(a < b)
-            if op == ">":
-                return int(a > b)
-            if op == "<=":
-                return int(a <= b)
-            if op == ">=":
-                return int(a >= b)
+                val, typ = BUILTIN_CONSTS[key]
+                return ("bool" if typ.kind == "bool" else "int"), val
+            if key in ("true", "false"):
+                return ("bool", 1 if key == "true" else 0)
+            if key in ("maxint", "maxlongint"):
+                return ("int", 32767 if key == "maxint" else 2147483647)
             return None
-        if kind == "call" and node[1][0] == "name":
+        if kind == "un":
+            sub = self._fold(unit, node[2], scope, seen)
+            if sub is None:
+                return None
+            stag, sv = sub
+            if node[1] == "-":
+                if stag == "float":
+                    return ("float", -sv)
+                if stag == "int":
+                    return ("int", -sv)
+                return None
+            if stag == "bool":
+                return ("bool", int(not sv))
+            if stag == "int":
+                return ("int", ~sv)
+            return None
+        if kind == "bin":
+            la = self._fold(unit, node[2], scope, seen)
+            lb = self._fold(unit, node[3], scope, seen)
+            if la is None or lb is None:
+                return None
+            atag, av = la
+            btag, bv = lb
+            op = node[1]
+            if op == "+" and atag in ("str", "char") and btag in ("str", "char"):
+                return ("str", av + bv)
+            if atag == "char":
+                atag, av = "int", ord(av)
+            if btag == "char":
+                btag, bv = "int", ord(bv)
+            if atag in ("int", "float") and btag in ("int", "float") and (atag == "float" or btag == "float" or op == "/"):
+                if op == "/":
+                    return ("float", av / bv) if bv else None
+                if op == "+":
+                    return ("float", av + bv)
+                if op == "-":
+                    return ("float", av - bv)
+                if op == "*":
+                    return ("float", av * bv)
+                return None
+            if atag not in ("int", "bool") or btag not in ("int", "bool"):
+                return None
+            if op == "+":
+                return ("int", av + bv)
+            if op == "-":
+                return ("int", av - bv)
+            if op == "*":
+                return ("int", av * bv)
+            if op == "div":
+                if not bv:
+                    return None
+                q = (abs(av) // abs(bv)) * (-1 if (av < 0) ^ (bv < 0) else 1)
+                return ("int", q)
+            if op == "mod":
+                if not bv:
+                    return None
+                q = (abs(av) // abs(bv)) * (-1 if (av < 0) ^ (bv < 0) else 1)
+                return ("int", av - q * bv)
+            if op == "and":
+                return ("bool" if atag == "bool" and btag == "bool" else "int", av & bv)
+            if op == "or":
+                return ("bool" if atag == "bool" and btag == "bool" else "int", av | bv)
+            if op == "xor":
+                return ("bool" if atag == "bool" and btag == "bool" else "int", av ^ bv)
+            if op == "shl":
+                return ("int", av << bv) if 0 <= bv <= 64 else None
+            if op == "shr":
+                if not 0 <= bv <= 64:
+                    return None
+                u = (av & 0xFFFFFFFF) if -0x80000000 <= av < 0 else (av & 0xFFFFFFFFFFFFFFFF) if av < 0 else av
+                return ("int", u >> bv)
+            if op == "=":
+                return ("bool", int(av == bv))
+            if op == "<>":
+                return ("bool", int(av != bv))
+            if op == "<":
+                return ("bool", int(av < bv))
+            if op == ">":
+                return ("bool", int(av > bv))
+            if op == "<=":
+                return ("bool", int(av <= bv))
+            if op == ">=":
+                return ("bool", int(av >= bv))
+            return None
+        if kind == "call" and node[1][0] == "name" and len(node[2]) == 1:
             fn = node[1][1].lower()
-            if len(node[2]) == 1:
-                if fn in ("lo", "hi", "abs", "succ", "pred", "swap"):
-                    v = self.fold(unit, node[2][0], scope)
-                    if isinstance(v, int):
-                        if fn == "lo":
-                            return v & 0xFF
-                        if fn == "hi":
-                            return (v >> 8) & 0xFF
-                        if fn == "abs":
-                            return abs(v)
-                        if fn == "succ":
-                            return v + 1
-                        if fn == "pred":
-                            return v - 1
-                        return ((v >> 8) & 0xFF) | ((v & 0xFF) << 8)
-                scalar_casts = (
-                    "ord", "chr", "byte", "word", "integer", "longint", "shortint", "smallint",
-                    "cardinal", "longword", "dword", "int64", "uint64", "char", "ansichar",
-                    "boolean", "tcolor", "handle", "thandle", "hwnd", "hdc", "wparam", "lparam",
-                    "lresult", "colorref",
-                )
-                if fn in scalar_casts:
-                    return self.fold(unit, node[2][0], scope)
+            if fn in ("lo", "hi", "abs", "succ", "pred", "swap"):
+                sub = self._fold(unit, node[2][0], scope, seen)
+                if sub is not None and sub[0] in ("int", "bool", "char"):
+                    v = ord(sub[1]) if sub[0] == "char" else sub[1]
+                    if fn == "lo":
+                        return ("int", v & 0xFF)
+                    if fn == "hi":
+                        return ("int", (v >> 8) & 0xFF)
+                    if fn == "abs":
+                        return ("int", abs(v))
+                    if fn == "succ":
+                        return ("int", v + 1)
+                    if fn == "pred":
+                        return ("int", v - 1)
+                    return ("int", ((v >> 8) & 0xFF) | ((v & 0xFF) << 8))
+            if fn in ("chr", "char", "ansichar"):
+                sub = self._fold(unit, node[2][0], scope, seen)
+                if sub is not None and sub[0] in ("int", "bool", "char"):
+                    v = ord(sub[1]) if sub[0] == "char" else sub[1]
+                    return ("char", chr(v & 0xFF))
+            if fn == "ord":
+                sub = self._fold(unit, node[2][0], scope, seen)
+                if sub is not None and sub[0] in ("int", "bool", "char"):
+                    return ("int", ord(sub[1]) if sub[0] == "char" else sub[1])
+            if fn == "boolean":
+                sub = self._fold(unit, node[2][0], scope, seen)
+                if sub is not None and sub[0] in ("int", "bool", "char"):
+                    v = ord(sub[1]) if sub[0] == "char" else sub[1]
+                    return ("bool", int(bool(v)))
+            cast_type: Type | None = None
+            if fn in BUILTINS and BUILTINS[fn].kind in ("int", "bool", "char", "enum"):
+                cast_type = BUILTINS[fn]
+            else:
                 sym = scope.get(fn) or self.find_public(unit, fn)
                 if sym is not None and sym.kind == "type" and sym.type is not None \
                         and sym.type.kind in ("int", "bool", "char", "enum"):
-                    return self.fold(unit, node[2][0], scope)
-            if fn == "sizeof" and len(node[2]) == 1:
+                    cast_type = sym.type
+            if cast_type is not None:
+                sub = self._fold(unit, node[2][0], scope, seen)
+                if sub is not None and sub[0] in ("int", "bool", "char"):
+                    v = ord(sub[1]) if sub[0] == "char" else sub[1]
+                    if cast_type.kind == "int" and cast_type.size in (1, 2, 4):
+                        bits = cast_type.size * 8
+                        v &= (1 << bits) - 1
+                        if cast_type.signed and v >= (1 << (bits - 1)):
+                            v -= 1 << bits
+                    return ("bool" if cast_type.kind == "bool" else "int"), v
+            if fn == "sizeof":
                 arg = node[2][0]
                 if arg[0] == "name":
                     key = arg[1].lower()
                     s = scope.get(key) or self.find_public(unit, key)
+                    if s is not None:
+                        if s.type is not None and s.type.is_object and id(s.type) not in self.laid:
+                            self._lay_if_registered(s.type)
+                        return ("int", s.type.size) if s.type is not None and s.type.size > 0 else None
+                    bt = BUILTINS.get(key)
+                    return ("int", bt.size) if bt is not None and bt.size > 0 else None
+                if arg[0] == "field" and arg[1][0] == "name":
+                    s = self._lookup_qualified(unit, arg[1][1], arg[2])
                     if s is not None and s.type is not None and s.type.size > 0:
-                        return s.type.size
-                    return self.named(unit, arg[1], scope).size
-                if arg[0] == "field" and arg[1][0] == "name" and arg[1][1].lower() in self.public:
-                    s = self.public[arg[1][1].lower()].get(arg[2].lower())
-                    if s is not None and s.type is not None and s.type.size > 0:
-                        return s.type.size
-            if fn in ("low", "high") and len(node[2]) == 1:
+                        return ("int", s.type.size)
+            if fn in ("low", "high"):
                 arg = node[2][0]
                 t = None
                 if arg[0] == "name":
                     key = arg[1].lower()
                     s = scope.get(key) or self.find_public(unit, key)
                     t = s.type if s is not None and s.type is not None else BUILTINS.get(key)
-                elif arg[0] == "field" and arg[1][0] == "name" and arg[1][1].lower() in self.public:
-                    s = self.public[arg[1][1].lower()].get(arg[2].lower())
+                elif arg[0] == "field" and arg[1][0] == "name":
+                    s = self._lookup_qualified(unit, arg[1][1], arg[2])
                     t = s.type if s is not None else None
                 if t is not None:
                     b = type_bounds(t)
                     if b is not None:
-                        return b[0] if fn == "low" else b[1]
+                        return ("int", b[0] if fn == "low" else b[1])
         return None
+
+    def fold(self, unit: str, node: Any, scope: dict) -> Any:
+        """A constant expression's value (int, float, or str), or None."""
+        res = self._fold(unit, node, scope, frozenset())
+        if res is None:
+            return None
+        tag, val = res
+        return ord(val) if tag == "char" else val
 
 
 def type_bounds(t: Type) -> tuple[int, int] | None:
@@ -900,14 +1041,14 @@ def type_bounds(t: Type) -> tuple[int, int] | None:
     if t.kind == "char":
         return 0, 255
     if t.kind == "int":
-        if t.hi != 0 or t.lo != 0:
+        if t.is_subrange or t.hi != 0 or t.lo != 0:
             return t.lo, t.hi
         return {
             (1, False): (0, 255), (1, True): (-128, 127),
             (2, False): (0, 65535), (2, True): (-32768, 32767),
             (4, False): (0, 0xFFFFFFFF), (4, True): (-2147483648, 2147483647),
         }.get((t.size, t.signed))
-    if t.kind == "array" and t.size > 0:
+    if t.kind == "array" and t.hi >= t.lo:
         return t.lo, t.hi
     if t.kind == "string":
         return 0, t.hi
@@ -934,6 +1075,6 @@ def routine_scope(program: Program, unit: str, routine: Routine) -> dict[str, Sy
             scope[n.lower()] = Symbol("param", n, unit, type=t, mode=p.mode)
     if header.result is not None:
         scope["result"] = Symbol("local", "Result", unit, type=program.type_of(unit, header.result, scope))
-    program.declare(unit, routine.decls, None, scope)
+    program.declare(unit, routine.decls, None, scope, local=True)
     program.resolve_pending()
     return scope

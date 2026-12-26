@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from pas2bcc.config import load_config
-from pas2bcc.ne import TARGET_MASK, load_ne_image, read_segment_fixups
+from pas2bcc.ne import TARGET_MASK, load_ne_image, logical_segment_bytes, read_segment_fixups
 from pas2bcc.omf import LEADING, SEGMENT_TARGET, detached_tables, fixup_targets, read_omf, table_places
 from pas2bcc.sources import c_sources
 
@@ -41,8 +41,13 @@ def verify_callees(
     selectors: dict[tuple[int, int], int] = {}  # (1-based segment, site) -> segment a selector fixup names
     for segment in image.segment_records:
         if segment.on_disk:
-            raw = image.seg_bytes(segment.index - 1)
-            for location, fixup in read_segment_fixups(image.data, segment, raw).items():
+            raw = logical_segment_bytes(image, segment.index - 1)
+            start_rel = segment.file_offset + segment.length
+            limit = min(
+                (s.file_offset for s in image.segment_records if s.on_disk and s.file_offset >= start_rel),
+                default=len(image.data),
+            )
+            for location, fixup in read_segment_fixups(image.data, segment, raw, limit=limit).items():
                 relocated[segment.index].add(location)
                 kind = fixup.flags & TARGET_MASK
                 if fixup.source == SOURCE_SELECTOR:
@@ -63,12 +68,13 @@ def verify_callees(
         addresses = [int(a, 16) for a in C_ADDRESS.findall(source.read_text(encoding="latin-1"))]
         routines = sorted(read_omf(obj, leading=True).items(), key=lambda kv: kv[1][2])
         if routines and routines[0][0] == LEADING:
-            addresses.insert(0, addresses[0] - len(routines[0][1][0]) - 1)  # never right before its routine: detached
+            lead_off = ((addresses[0] & 0xFFFF) - len(routines[0][1][0]) - 1) & 0xFFFF
+            addresses.insert(0, (addresses[0] & ~0xFFFF) | lead_off)  # never right before its routine: detached
         sites = fixup_targets(obj)
         object_starts = [start for _, (_, _, start) in routines]
         at_offset = {start: name for name, (_, _, start) in routines}  # a far call within this object
         detached = detached_tables(addresses, routines)
-        places = {i: table_places(image.seg_bytes(addresses[i + 1] >> 16), addresses[i + 1], routines[i + 1][1], object_starts[i + 1])
+        places = {i: table_places(logical_segment_bytes(image, addresses[i + 1] >> 16), addresses[i + 1], routines[i + 1][1], object_starts[i + 1])
                   for i in detached}
 
         def original(
@@ -84,7 +90,7 @@ def verify_callees(
             if at < _detached.get(index, at + 1):
                 return (_addresses[index] & 0xFFFF) + at
             at += _object_starts[index]
-            return next(place + at - start for start, stop, place in _places[index] if start <= at < stop)
+            return next((place + at - start for start, stop, place in _places[index] if start <= at < stop), -1)
 
         for number, (address, (name, (code, positions, _))) in enumerate(zip(addresses, routines, strict=True)):
             segment, offset = (address >> 16) + 1, address & 0xFFFF
@@ -100,7 +106,7 @@ def verify_callees(
             if missing or extra:
                 relocation_mismatches += 1
                 print(f"{unit}:{name}: relocations only in the original at {missing}, C far calls without one at {extra}")
-            reference = image.seg_bytes(segment - 1)
+            reference = logical_segment_bytes(image, segment - 1)
             for position, callee, location, segment_relative in sites.get(name, ()):
                 if callee.startswith(SEGMENT_TARGET) and location == LOCATION_SEGMENT:
                     continue  # this segment's selector
@@ -110,7 +116,7 @@ def verify_callees(
                     owner = bisect.bisect_right(object_starts, within) - 1
                     want = original(owner, within - object_starts[owner]) if owner >= 0 else -1
                     place = original(number, position)
-                    word = int.from_bytes(reference[place:place + 2], "little")
+                    word = int.from_bytes(reference[place:place + 2], "little") if 0 <= place <= len(reference) - 2 else -1
                     if word != want:
                         table_mismatches += 1
                         print(f"{unit}:{name}: jump table word at {position} is {word:#x} in the original, {want:#x} here")
@@ -126,8 +132,13 @@ def verify_callees(
                              and position < q <= position + POINTER_PAIR), None)
                 if location == LOCATION_OFFSET and pair is not None:
                     # a procedure pointer: its offset here, its segment from the original's selector fixup
+                    sel = selectors.get((segment, offset + pair))
+                    if sel is None:
+                        relocation_mismatches += 1
+                        print(f"{unit}:{name}: missing selector relocation at {offset + pair:#x} for {callee}")
+                        continue
                     word = int.from_bytes(reference[offset + position:offset + position + 2], "little")
-                    seen[callee][(0, selectors[(segment, offset + pair)], word)].append(f"{unit}:{name}")
+                    seen[callee][(0, sel, word)].append(f"{unit}:{name}")
                     continue
                 if location == LOCATION_OFFSET:
                     word = int.from_bytes(reference[offset + position:offset + position + 2], "little")
@@ -163,7 +174,7 @@ def verify_callees(
     for (kind, a, b), names in sorted(aliases.items()):
         print(f"alias {('', 'import ', 'import name ', 'DS:')[kind]}{a:04X}:{b:04X}: {', '.join(sorted(names))}")
     print(f"{len(aliases)} targets reached under more than one name")
-    if not conflicts:  # the link step's name -> target table: kind (0 internal, 1/2 import, 3 DS offset), a, b
+    if not conflicts and not unresolved:  # the link step's name -> target table: kind (0 internal, 1/2 import, 3 DS offset), a, b
         symbols_path.parent.mkdir(parents=True, exist_ok=True)
         symbols_path.write_text("".join(f"{callee} {kind} {a:#x} {b:#x}\n" for callee, targets in sorted(seen.items())
                                         for kind, a, b in targets), encoding="latin-1")
@@ -171,7 +182,7 @@ def verify_callees(
           f"{conflicts} conflicts, {unresolved} far-call sites without a relocation")
     print(f"{relocation_mismatches} routines whose relocated sites differ from the original ({compared} original relocations compared)")
     print(f"{table_mismatches} jump table words that differ from the original")
-    return 1 if conflicts or relocation_mismatches or table_mismatches else 0
+    return 1 if conflicts or unresolved or relocation_mismatches or table_mismatches else 0
 
 
 def main(argv: list[str] | None = None) -> int:

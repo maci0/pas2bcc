@@ -13,7 +13,7 @@ import re
 
 from pas2bcc.loops import closing, masked
 
-SPACE = " \n\\"
+SPACE = " \t\n\\"
 IF = re.compile(r"\bif \(")
 SWITCH = re.compile(r"\bswitch \(")
 HEAD = re.compile(r"(if|for|while|switch) \(")
@@ -27,7 +27,7 @@ CROWDED = re.compile(r"\bAdvanceActorEventState\([^;{}]*\)\s*\{")
 
 def before(blank: str, k: int) -> int:
     """The offset of the last character before k that is not white space."""
-    while blank[k - 1] in SPACE:
+    while k > 0 and blank[k - 1] in SPACE:
         k -= 1
     return k - 1
 

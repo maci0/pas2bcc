@@ -23,14 +23,16 @@ DIVISION = re.compile(r" [/%] ")
 def primary(blank: str, end: int) -> int:
     """Where the operand that ends at end begins: `P->Rows`, `(Table - 2)`, `TABLE(Grid)`."""
     while True:
-        if blank[end - 1] in ")]":
+        while end > 0 and blank[end - 1] in ")]":
             depth = 0
-            while True:
+            while end > 0:
                 end -= 1
                 depth += (blank[end] in ")]") - (blank[end] in "([")
                 if not depth:
                     break
-        while re.match(r"\w", blank[end - 1]):
+            if blank[end:end + 1] != "[":
+                break
+        while end > 0 and re.match(r"\w", blank[end - 1]):
             end -= 1
         step = re.search(r"(?:->|\.)$", blank[:end].rstrip(" \\\n")[-2:])
         if step is None:
@@ -147,7 +149,7 @@ def spell_cells(text: str) -> str:
         if len(indexes) == 2 and (new := (None if store else near_cell(base, row, column, first, types))
                                   or member_cell(base, row, column, first, types)):
             text, blank = text[:start] + new + text[after:], blank[:start] + masked(new) + blank[after:]
-            end = start + new.index(base) + len(base)
+            end = start if new.count(base) > 1 else start + new.index(base) + len(base)
             continue
         if not cell or levels != len(indexes):
             continue
@@ -178,5 +180,5 @@ def spell_cells(text: str) -> str:
             wide = wide or stored is not None and types.of(f"{actual}[0][0]{fields}", at) == "int32_t" and not is_constant(stored[1], types.values)
             new = f"FAR_CELL({cell_type}, {base}, {row},{gap or ' '}{column}, {free_register(row, wide, first, types)})"
         text, blank = text[:start] + new + text[after:], blank[:start] + masked(new) + blank[after:]
-        end = start + new.index(base) + len(base)
+        end = start if new.count(base) > 1 else start + new.index(base) + len(base)
     return text

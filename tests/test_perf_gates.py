@@ -103,17 +103,25 @@ def test_sema_find_public_uses_precomputed_visibility_map(tmp_path: Path) -> Non
 
 def test_asmopt_passes_stay_linear_on_multi_label_proc(monkeypatch: pytest.MonkeyPatch) -> None:
     """`rotate_loops` and `enclosing_frame_kept` must not scan O(labels * lines)."""
-    lines: list[str] = ["\tenter\t8,0"]
+    # Active 2-level enclosing frame chain across 60 unreferenced labels exercises label lookup in enclosing_frame_kept.
+    kept_lines: list[str] = [
+        "\tenter\t8,0",
+        "\tmov\tdi,word ptr [bp+4]",
+        "\tmov\tdi,word ptr ss:[di+4]",
+    ]
     for i in range(60):
-        lines.extend([
+        kept_lines.extend([
             f"@1@{i * 10}:",
-            "\tmov\tax,word ptr [bp-2]",
-            "\tinc\tax",
+            "\tmov\tax,word ptr ss:[di-2]",
             "\tmov\tword ptr [bp-2],ax",
-            "\tcmp\tax,10",
-            f"\tjl\t@1@{i * 10}",
         ])
-    lines.extend(["\tleave", "\tret\t4"])
+    kept_lines.extend([
+        "\tmov\tdi,word ptr [bp+4]",
+        "\tmov\tdi,word ptr ss:[di+4]",
+        "\tmov\tax,word ptr ss:[di-4]",
+        "\tleave",
+        "\tret\t4",
+    ])
 
     escape_calls = 0
     orig_escape = re.escape
@@ -124,21 +132,46 @@ def test_asmopt_passes_stay_linear_on_multi_label_proc(monkeypatch: pytest.Monke
         return orig_escape(pattern)
 
     monkeypatch.setattr(re, "escape", count_escape)
-    assert asmopt.enclosing_frame_kept(lines) == lines
+    rewritten = asmopt.enclosing_frame_kept(kept_lines)
+    assert rewritten.count("\tmov\tdi,word ptr [bp+4]") == 1
     assert escape_calls == 0
 
-    parse_calls = 0
-    orig_parse = asmopt.parse
+    # 60 non-rotatable labels + 2 rotatable `for (;;)` loops exercise rotate_loops' pre-indexed scan (via asmopt.parsed).
+    rot_lines: list[str] = ["\tenter\t8,0"]
+    for i in range(60):
+        rot_lines.extend([
+            f"@1@{i * 10}:",
+            "\tmov\tax,word ptr [bp-2]",
+            "\tinc\tax",
+            "\tmov\tword ptr [bp-2],ax",
+            "\tcmp\tax,10",
+            f"\tjl\t@1@{i * 10}",
+        ])
+    for i in range(2):
+        top, out_lbl = f"@2@{i * 2}", f"@2@{i * 2 + 1}"
+        rot_lines.extend([
+            f"{top}:",
+            "\tmov\tax,word ptr [bp-4]",
+            "\tcmp\tax,10",
+            f"\tje\tshort {out_lbl}",
+            "\tinc\tword ptr [bp-4]",
+            f"\tjmp\tshort {top}",
+            f"{out_lbl}:",
+        ])
+    rot_lines.extend(["\tleave", "\tret\t4"])
 
-    def count_parse(line: str) -> asmopt.Instr | None:
-        nonlocal parse_calls
-        parse_calls += 1
-        return orig_parse(line)
+    parsed_calls = 0
+    orig_parsed = asmopt.parsed
 
-    monkeypatch.setattr(asmopt, "parse", count_parse)
-    asmopt.rotate_loops(lines)
-    # Linear label indexing: parse() is only needed in the short pre-pass (<= 2 * N), not O(labels * N).
-    assert parse_calls <= 2 * len(lines)
+    def count_parsed(line: str):
+        nonlocal parsed_calls
+        parsed_calls += 1
+        return orig_parsed(line)
+
+    monkeypatch.setattr(asmopt, "parsed", count_parsed)
+    rotated = asmopt.rotate_loops(rot_lines)
+    assert rotated != rot_lines
+    assert parsed_calls <= 6 * len(rot_lines)
 
 
 def test_asmopt_main_resets_label_counters_across_inprocess_calls(tmp_path: Path) -> None:

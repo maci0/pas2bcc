@@ -12,6 +12,7 @@ Stages in `<stage_dir>`, swaps bodies to `external` + `{$L}`, runs `build_script
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import functools
 import hashlib
 import json
@@ -20,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -101,7 +103,7 @@ from pas2bcc.filler import (
 from pas2bcc.link import Routine, Segment, link_routine, read_symbols
 from pas2bcc.locals import spell_locals
 from pas2bcc.loops import spell_out
-from pas2bcc.ne import load_ne_image, logical_segment_bytes, walk_fixup_chain
+from pas2bcc.ne import SEGMENT_HAS_RELOCATIONS, load_ne_image, logical_segment_bytes, walk_fixup_chain
 from pas2bcc.objects import spell_objects
 from pas2bcc.omf import LEADING, detached_tables, fixup_targets, listing, mask, mask_far_calls, read_omf, table_places
 from pas2bcc.operands import spell_operands
@@ -163,11 +165,17 @@ def german_segment(index: int, original_exe: Path | None = None) -> bytes:
     return _original_segment(exe.resolve(), index)
 
 
-def with_texts(source: Path, defines: tuple[str, ...], *, config: ProjectConfig | None = None) -> str:
+def with_texts(
+    source: Path,
+    defines: tuple[str, ...],
+    *,
+    config: ProjectConfig | None = None,
+    spell_code_texts: bool = False,
+) -> str:
     """The C of `source` for `defines` in one file, with string constants resolved to offsets."""
     cfg = config if config is not None else load_config()
     text = plain_types(edition(flatten(source, c_root=cfg.c_root, c_include=cfg.c_include), defines))
-    if "ENGLISH" in defines or "SPLICE" not in defines:
+    if spell_code_texts or "ENGLISH" in defines or "SPLICE" not in defines:
         return spell_texts(text)[0]
     text = place_texts(text, unit_segment(source, cfg.original_exe))
     if lost := CODE_TEXT.search(text):
@@ -190,8 +198,10 @@ def compile_unit(
     cache: Path | None = None,
     *,
     config: ProjectConfig | None = None,
+    spell_code_texts: bool = False,
 ) -> Path:
     """Compile a C file to a Delphi-shaped OMF object `work/<name>[-<define initials>].obj`."""
+    work = work.resolve()
     cfg = config if config is not None else load_config(root)
     borland_image = cfg.borland_image
     watcom_image = cfg.watcom_image
@@ -203,7 +213,7 @@ def compile_unit(
 
     stem = name + "".join(f"-{d[0].lower()}" for d in defines)
     # Borland compares 32 characters of a name, but all of one that straddles its input buffer
-    lowered = with_texts(source, defines, config=cfg)
+    lowered = with_texts(source, defines, config=cfg, spell_code_texts=spell_code_texts)
     for pass_fn in (
         spell_objects,
         spell_based,
@@ -220,12 +230,14 @@ def compile_unit(
         lowered = pass_fn(lowered)
     text = re.sub(r"\b([A-Za-z_]\w{31})\w+", r"\1", lowered)
     (work / f"{stem}.c").write_text(text, encoding="latin-1")
+    tmp_tag = f".{stem}.{os.getpid()}.{threading.get_ident()}"
 
-    def run(*argv: str) -> None:
+    def run(*argv: str, include_log: bool = False) -> None:
         result = subprocess.run(argv, capture_output=True, text=True, check=False)
         if result.returncode:
             log = work / f"{stem}.log"
-            detail = result.stdout + result.stderr + (log.read_text(errors="replace") if log.is_file() else "")
+            extra = log.read_text(errors="replace") if include_log and log.is_file() else ""
+            detail = result.stdout + result.stderr + extra
             raise SystemExit(f"{source.name}: {argv[0]} {' '.join(argv[-2:])} failed\n{detail}")
 
     # Borland C++ and wasm are DOS/Linux tools in Docker images; no in-process API exists.
@@ -237,17 +249,21 @@ def compile_unit(
     if kept is not None and kept.is_file():
         shutil.copyfile(kept, work / f"{stem}.asm")
     else:
+        (work / f"{stem}.log").unlink(missing_ok=True)
         try:
             run("docker", "run", "--rm", "--entrypoint", "sh", "-v", f"{work}:/work", "-v", f"{bcc_asm}:/bcc-asm.sh",
-                "-w", "/work", borland_image, "/bcc-asm.sh", f"{stem}.c", *borland_flags, *(f"-D{d}" for d in defines))
+                "-w", "/work", borland_image, "/bcc-asm.sh", f"{stem}.c", *borland_flags, *(f"-D{d}" for d in defines),
+                include_log=True)
         except SystemExit as e:
             if refused is not None and re.search(r"^Error ", str(e), re.M):  # the compiler's verdict, not Docker's
                 refused.parent.mkdir(parents=True, exist_ok=True)
-                refused.write_text(str(e))
+                partial = refused.with_suffix(f"{tmp_tag}.log")
+                partial.write_text(str(e))
+                partial.replace(refused)
             raise
         if kept is not None:
             kept.parent.mkdir(parents=True, exist_ok=True)
-            partial = kept.with_suffix(f".{stem}")
+            partial = kept.with_suffix(tmp_tag)
             shutil.copyfile(work / f"{stem}.asm", partial)
             partial.replace(kept)
     key = "\0".join([inputs, watcom_image, *(p.read_text() for p in (asmopt_py, reach_py, delphify_py))])
@@ -267,7 +283,8 @@ def compile_unit(
         listing_path.write_text(longer, encoding="latin-1")
     run(sys.executable, str(delphify_py), str(work / f"{stem}-w.obj"), str(work / f"{stem}.obj"))
     if built is not None:
-        partial = built.with_suffix(f".{stem}")
+        built.parent.mkdir(parents=True, exist_ok=True)
+        partial = built.with_suffix(tmp_tag)
         shutil.copyfile(work / f"{stem}.obj", partial)
         partial.replace(built)
     return work / f"{stem}.obj"
@@ -280,9 +297,10 @@ def splice(exe: Path, routines: list[tuple[int, bytes, set[int]]]) -> None:
     for address, code, relocated in routines:
         file_offset, length, _ = image.segments[address >> 16]
         start = address & 0xFFFF
-        if any(code[length - start:]):  # the loader zero-fills past the stored bytes; only zeros may go there
+        stored = max(0, length - start)
+        if any(code[stored:]):  # the loader zero-fills past the stored bytes; only zeros may go there
             raise SystemExit(f"{address:#010x}: {len(code)} bytes run past segment end {length:#x}")
-        code = code[:length - start]
+        code = code[:stored]
         for i, byte in enumerate(code):
             if i not in relocated:
                 data[file_offset + start + i] = byte
@@ -322,7 +340,10 @@ def link_into(exe: Path, routines: list[Routine], symbols: dict[str, tuple[int, 
     segments: dict[int, Segment] = {}
     for routine in routines:
         record = image.segment_records[routine.segment - 1]
-        segment = segments.setdefault(routine.segment, Segment(data, record.file_offset, record.length))
+        segment = segments.setdefault(
+            routine.segment,
+            Segment(data, record.file_offset, record.length, has_relocations=bool(record.flags & SEGMENT_HAS_RELOCATIONS)),
+        )
         link_routine(segment, routine, symbols)
     for segment in segments.values():
         segment.relink()
@@ -372,7 +393,7 @@ def check_edition(
         raise SystemExit(f"--edition {name} needs {', '.join(missing)}")
 
     def compiled(source: Path) -> tuple[Path, bytes]:
-        obj = compile_unit(root, source, unit_of(source).lower(), work, defines, cache, config=cfg)
+        obj = compile_unit(root, source, unit_of(source).lower(), work, defines, cache, config=cfg, spell_code_texts=True)
         return obj, unit_segment(source, cfg.original_exe).ljust(TEXT_BASE, b"\0") + spell_texts(
             edition(flatten(source, c_root=cfg.c_root, c_include=cfg.c_include), defines)
         )[1]
@@ -404,10 +425,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("units", nargs="*", help="Pascal units to check, as DUMMY (default: all)")
     args = parser.parse_args(argv)
     cfg = load_config(args.root)
+    if args.original is not None:
+        cfg = dataclasses.replace(cfg, original_exe=args.original)
     root = cfg.require_root()
-    original_exe = args.original or cfg.original_exe
-    stage = args.stage or cfg.stage_dir
-    work = args.work or cfg.work_dir
+    original_exe = cfg.original_exe
+    stage = (args.stage or cfg.stage_dir).resolve()
+    work = (args.work or cfg.work_dir).resolve()
     cache = args.cache or cfg.cache_dir
     targets = cfg.targets or TARGETS
     editions = cfg.editions or EDITIONS
@@ -434,11 +457,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0 if check(root, dict(zip(sources, objects, strict=True)), args.show, original_exe=original_exe) else 1
     shutil.rmtree(stage, ignore_errors=True)
-    shutil.copytree(root, stage, ignore=lambda d, names: cfg.skip_dirs & set(names) if Path(d) == root else ())
+    stage_skip = {stage.relative_to(root).parts[0]} if stage.is_relative_to(root) else set()
+    shutil.copytree(root, stage, ignore=lambda d, names: (cfg.skip_dirs | stage_skip) & set(names) if Path(d) == root else ())
     pas_rel = cfg.pas_root.relative_to(root) if cfg.pas_root.is_relative_to(root) else Path("src/main")
     data_rel = cfg.data_root.relative_to(root) if cfg.data_root.is_relative_to(root) else Path("src/data")
-    for include in (stage / data_rel).glob("*.INC"):
-        shutil.copyfile(include, stage / pas_rel / include.name)
+    if pas_rel != data_rel:
+        for include in (stage / data_rel).glob("*.INC"):
+            shutil.copyfile(include, stage / pas_rel / include.name)
     total = 0
     spliced: list[tuple[int, bytes, set[int]]] = []
     candidates: dict[int, tuple[Path, Routine]] = {}
@@ -446,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     tables: dict[int, list[Routine]] = {}
     literals: dict[int, list[str]] = {}
     counts: dict[str, tuple[int, int]] = {}
+    seen_inc: dict[str, str] = {}
     with ThreadPoolExecutor(cfg.compilers) as pool:
         jobs = [(s, defines) for s in sources for defines in ((), ("SPLICE",))]
         objects = dict(zip(
@@ -461,6 +487,9 @@ def main(argv: list[str] | None = None) -> int:
         addresses = [int(a, 16) for a in C_ADDRESS.findall(source.read_text(encoding="latin-1"))]
         # Rebrew stages only .pas/.dcu/.dfm/.res/.inc siblings, and DOSBox needs 8.3 names.
         german, english = f"C{unit_name[:7]}.INC", f"E{unit_name[:7]}.INC"
+        if german in seen_inc and seen_inc[german] != unit_name:
+            raise SystemExit(f"{unit_name} and {seen_inc[german]} collide on 8.3 object filename {german}")
+        seen_inc[german] = unit_name
         german_obj = objects[source, ()]
         linked_names = set(read_omf(german_obj))
         everything = sorted(read_omf(objects[source, ("SPLICE",)]).items(), key=lambda kv: kv[1][2])
@@ -478,7 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         local = {start: ((a >> 16) + 1, a & 0xFFFF) for a, (_, (_, _, start)) in zip(addresses, everything)}
         if len(first := read_omf(work / f"{unit_name.lower()}-s.obj", leading=True)) > len(everything):
             everything.insert(0, (LEADING, first[LEADING]))
-            addresses.insert(0, addresses[0] - len(first[LEADING][0]) - 1)
+            lead_off = ((addresses[0] & 0xFFFF) - len(first[LEADING][0]) - 1) & 0xFFFF
+            addresses.insert(0, (addresses[0] & ~0xFFFF) | lead_off)
         for i, cut in detached_tables(addresses, everything).items():
             name, (code, relocated, start) = everything[i]
             a, segment = addresses[i + 1], (addresses[i + 1] >> 16) + 1
@@ -492,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             sites[name] = [f for f in sites.get(name, []) if f[0] < cut]
             everything[i] = name, (code[:cut], {p for p in relocated if p < cut}, start)
             sizes[addresses[i]] = cut
-        if everything[0][0] == LEADING:
+        if everything and everything[0][0] == LEADING:
             del everything[0], addresses[0]
         for a, (name, (code, relocated, _)) in zip(addresses, everything):
             if name in linked_names:
@@ -533,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         except SystemExit as e:
             raise SystemExit(f"{source.name}: {e}") from None
         unit.write_bytes(text.encode("latin-1"))
-    symbols_path = work / "symbols.txt"
+    symbols_path = work / "symbols.txt" if args.work else cfg.symbols_path
     if not args.units:
         rc = verify_callees(
             original_exe=original_exe,
@@ -548,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         candidates,
         read_symbols(symbols_path),
         Oracle(cfg.oracle_cache, cfg.oracle_work, delphi_image=cfg.delphi_image),
-    ) if not args.units else ({}, set(), {})
+    ) if not args.units else ({}, set(candidates), {})
     keepers = record_keepers(
         {a: c for a, c in candidates.items() if a not in unreachable},
         created,

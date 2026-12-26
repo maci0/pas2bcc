@@ -13,7 +13,7 @@ from bisect import bisect_left
 from pas2bcc.cases import Types, constant, outer
 from pas2bcc.loops import closing, masked
 
-STORE = re.compile(r"(?<=[;{}):\s])((?!_|return\b|else\b)[A-Za-z(*](?:[^;{}=\n]|\n\s*(?=[.\[]|->))*?[\w\])]) =(?=[\s\\])[ \t]*")
+STORE = re.compile(r"(?<=[;{}):\s])((?!_|return\b|else\b)[A-Za-z(*](?:[^;{}=\n]|\n\s*(?=[.\[]|->))*?[\w\])]) =(?=[\s\\])")
 HOLDS = {1: {"_AL": "_DL", "_AX": "_DX"}, 2: {"_AL": "_CL", "_AX": "_CX"}, 3: {"_AX": "_SI"}}
 REGISTER = re.compile(r"(?:^|= )_[A-DS][XLHI]\)*$")  # the value is in one already
 
@@ -96,22 +96,29 @@ def spell_arguments(text: str) -> str:
     """text with the register around the arguments that a macro stores, where some of its uses pass a constant."""
     blank = masked(text)
     types = Types(text)
-    edits = {}
-    for start, cell, middle, end in stores(blank):
+    edits: dict[tuple[int, int], str] = {}
+    for start, cell, middle, end in stores(blank, text):
         value = text[middle:end].strip(" \n\\\t")
         if value not in types.macro_parameters(start):
             continue
         given = arguments(value, start, types)
         if any(settled(x, types) for *_, x in given) and (register := holder(text[start:cell], "Value", start, types)) and register[0] == "_":
             edits.update({(a, b): register for a, b, x in given if not settled(x, types)})
-    for (a, b), register in sorted(edits.items(), reverse=True):
+    non_overlapping: list[tuple[tuple[int, int], str]] = []
+    last_end = -1
+    for span, register in sorted(edits.items(), key=lambda kv: (kv[0][0], -kv[0][1])):
+        if span[0] >= last_end:
+            non_overlapping.append((span, register))
+            last_end = span[1]
+    for (a, b), register in reversed(non_overlapping):
         text = f"{text[:a]}({register} = {text[a:b].strip()}, {register}){text[b:]}"
     return text
 
 
 def holder(lvalue: str, value: str, at: int, types: Types) -> str | None:
     """The register that holds the value of a store at an offset, None if it needs none."""
-    if lvalue.count("(") != lvalue.count(")") or REGISTER.search(value) or is_constant(value, types.values):
+    if lvalue.count("(") != lvalue.count(")") or value.count("(") != value.count(")") \
+            or REGISTER.search(value) or is_constant(value, types.values):
         return None
     if value.strip() in types.macro_parameters(at):
         if any(settled(text, types) for *_, text in arguments(value.strip(), at, types)):  # spell_arguments does the others
@@ -146,19 +153,31 @@ def sums(value: str, at: int, types: Types) -> bool:
     return re.search(r" [-+%] ", outer(value)) is not None
 
 
-def stores(blank: str) -> list[tuple[int, int, int, int]]:
+def stores(blank: str, text: str | None = None) -> list[tuple[int, int, int, int]]:
     """Where each store starts, its cell ends, its value starts, and the value ends."""
     found = []
     seen = re.sub(r"^#define \w+(?:\([^)]*\))?", lambda m: ";" * len(m[0]), blank, flags=re.M)
+    src = text if text is not None else blank
     for m in STORE.finditer(seen):
         line = blank.rfind("\n", 0, m.start()) + 1
         macro = blank.startswith("#define", line) or blank[max(line - 2, 0):line] == "\\\n"
         end = re.compile(r"[;{}]|(?<!\\)\n" if macro else r"[;{}]").search(blank, m.end())
         start = m.start()
         while word := re.compile(r"(?:if|while|for|switch) (?=\()|else |do ").match(seen, start):
-            start = word.end() if seen[word.end()] != "(" or word[0] in ("else ", "do ") else closing(seen, word.end()) + 2
+            if seen[word.end()] != "(" or word[0] in ("else ", "do "):
+                start = word.end()
+            else:
+                close = closing(seen, word.end()) + 1
+                while close < len(seen) and seen[close] in " \t":
+                    close += 1
+                start = close
         if end and start < m.end(1):
-            found.append((start, m.end(1), m.end(), end.start()))
+            middle = m.end()
+            while middle < end.start() and src[middle] in " \t":
+                middle += 1
+            if re.search(r"(?<![=!<>])=(?!=)", outer(blank[middle:end.start()])):
+                continue
+            found.append((start, m.end(1), middle, end.start()))
     return found
 
 
@@ -167,19 +186,19 @@ def spell_stores(text: str) -> str:
     text = spell_arguments(text)
     blank = masked(text)
     types = Types(text)
-    for start, cell, middle, end in reversed(stores(blank)):
+    for start, cell, middle, end in reversed(stores(blank, text)):
         lvalue, value = text[start:cell], text[middle:end]
         if register := holder(lvalue, value, start, types):
+            kept = len(value) - len(value.rstrip(" \n\\\t"))
+            val_body, val_tail = value[:len(value) - kept], value[len(value) - kept:]
             if register == "LONG_STORE":
-                kept = len(value) - len(value.rstrip(" \n\\\t"))
-                text = f"{text[:start]}LONG_STORE({value[:len(value) - kept]}, &{lvalue}){value[len(value) - kept:]}{text[end:]}"
+                text = f"{text[:start]}LONG_STORE({val_body}, &{lvalue}){val_tail}{text[end:]}"
                 continue
             if register == "_AL":
-                kept = len(value) - len(value.rstrip(" \n\\\t"))
-                text = f"{text[:middle]}(_AX = {value.strip()}, _AL){value[len(value) - kept:]}{text[end:]}"
+                text = f"{text[:middle]}(_AX = {val_body.strip()}, _AL){val_tail}{text[end:]}"
                 continue
-            if register[2] == "L" and sums(value, start, types):
-                value = f"(_AX = {value.strip()}, _AL)"
+            if register[2] == "L" and sums(val_body, start, types):
+                val_body = f"(_AX = {val_body.strip()}, _AL)"
             alone = blank[:start].rstrip(" \t\n\\")[-1:] in (";", "{", "}")  # else it may be the only statement of an `if`
-            text = f"{text[:start]}{register} = {value}{';' if alone else ','} {lvalue} = {register}{text[end:]}"
+            text = f"{text[:start]}{register} = {val_body}{';' if alone else ','} {lvalue} = {register}{val_tail}{text[end:]}"
     return text

@@ -6,9 +6,18 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from pas2bcc import asmopt
 
 SCRIPT = Path(asmopt.__file__).resolve()
+
+
+@pytest.fixture(autouse=True)
+def _reset_asmopt_globals():
+    asmopt._reset_globals()
+    yield
+    asmopt._reset_globals()
 
 
 def run(body: str, c_source: str) -> list[str]:
@@ -1122,8 +1131,8 @@ def test_byte_table_row_is_moved_to_the_index_register_before_the_column() -> No
     assert out[at - 2:at] == ["mov di,ax", "shl di,2"]
 
 
-def test_dead_follows_a_long_routine_and_both_branches() -> None:
-    asmopt.RESULT = set()
+def test_dead_follows_a_long_routine_and_both_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(asmopt, "RESULT", set())
     filler = ["\tmov\tword ptr [bp-2],cx"] * 500
     tail = ["\tmov\tbx,ax", "\tret\t"]
     assert asmopt.dead(["\tjne\tshort @1@2", *filler, "@1@2:", "\tmov\tax,1", *tail], 0, {"ax"})

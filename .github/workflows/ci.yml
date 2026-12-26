@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,8 +27,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: "pip"
           cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]" ty
+      - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: shellcheck src/pas2bcc/*.sh
       - run: ty check src/pas2bcc
       - run: pytest -q
+      - run: |
+          for cmd in pas2bcc-build pas2bcc-convert pas2bcc-asmopt pas2bcc-delphify pas2bcc-callees; do
+            "$cmd" --help >/dev/null
+          done

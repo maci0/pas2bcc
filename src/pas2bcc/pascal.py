@@ -18,12 +18,14 @@ TOKEN = re.compile(r"""
     (?P<ws>\s+)
   | (?P<directive>\{\$[^}]*\}|\(\*\$.*?\*\))
   | (?P<comment>\{[^}]*\}|\(\*.*?\*\)|//[^\n]*)
-  | (?P<string>(?:'(?:[^']|'')*'|\#\$[0-9A-Fa-f]+|\#[0-9]+)+)
+  | (?P<string>(?:'(?:[^'\r\n]|'')*'|\#\$[0-9A-Fa-f]+|\#[0-9]+)+)
   | (?P<number>\$[0-9A-Fa-f]+|[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)
   | (?P<name>[A-Za-z_]\w*)
   | (?P<symbol>:=|<=|>=|<>|\.\.|\(\.|\.\)|[-+*/=<>()\[\],.;:^@])
 """, re.X | re.S)
 CONDITIONAL = re.compile(r"(?:\{\$|\(\*\$)(IFDEF|IFNDEF|IFOPT|IF|ELSEIF|ELSE|ENDIF|IFEND)\b\s*([^}*]*)[\}*]", re.I)
+INACTIVE_SKIP = re.compile(r"\{\$[^}]*\}|\(\*\$.*?\*\)|\{[^}]*\}|\(\*.*?\*\)|//[^\n]*", re.S)
+ASM_SKIP = re.compile(r"\{[^}]*\}|\(\*.*?\*\)|//[^\n]*|;[^\n]*|'[^'\r\n]*'|\"[^\"\r\n]*\"", re.S)
 ADDRESS = re.compile(r"\{ ADDRESS: MAIN (0x[0-9a-fA-F]+) \}")
 
 
@@ -46,7 +48,7 @@ def string_value(text: str) -> str:
     while i < len(text):
         if text[i] == "'":
             j = i + 1
-            while True:
+            while j < len(text):
                 if text[j] == "'" and text[j + 1:j + 2] == "'":
                     out.append("'")
                     j += 2
@@ -55,52 +57,133 @@ def string_value(text: str) -> str:
                 else:
                     out.append(text[j])
                     j += 1
+            else:
+                raise ParseError(f"unterminated string literal in {text!r}")
             i = j + 1
         else:
             m = re.match(r"#(\$[0-9A-Fa-f]+|[0-9]+)", text[i:])
             if m is None:
                 raise ParseError(f"invalid character literal in {text!r}")
-            out.append(chr(int(m.group(1)[1:], 16) if m.group(1)[0] == "$" else int(m.group(1))))
+            code = int(m.group(1)[1:], 16) if m.group(1)[0] == "$" else int(m.group(1))
+            if not 0 <= code <= 0x10FFFF:
+                raise ParseError(f"character code out of range in {text!r}")
+            out.append(chr(code))
             i += m.end()
     return "".join(out)
 
 
-FAR_SWITCH = re.compile(r"[{,(*]\$?F([+-])", re.I)  # {$F+} or {$P+,F-,...}
-INCLUDE = re.compile(r"(?:\{\$|\(\*\$)(?:I|INCLUDE)\s+([^\s}*]+)\s*(?:\}|\*\))", re.I)  # {$I FILE.INC}; {$I+}/{$I-} are switches
+SWITCHES = re.compile(r"^(?:\{\$|\(\*\$)([A-Za-z][+-](?:\s*,\s*[A-Za-z][+-])*)(?=[\s}*])")
+FAR_SWITCH = re.compile(r"\bF([+-])", re.I)
+INCLUDE = re.compile(r"(?:\{\$|\(\*\$)(?:I|INCLUDE)\s+('[^'}\r\n]+'|\"[^\"}\r\n]+\"|[^\s}*]+)\s*(?:\}|\*\))", re.I)
 
 
 def _resolve_include(name: str, directory: Path) -> Path | None:
-    """Resolve an `{$I ...}` include path case-insensitively in `directory` or its parent."""
+    """Resolve an `{$I ...}` include path case-insensitively within `directory` or its parent."""
     rel = name.strip("'\"").replace("\\", "/")
+    if not rel or Path(rel).is_absolute():
+        return None
     candidates = [rel] if "." in Path(rel).name else [rel, f"{rel}.inc", f"{rel}.pas"]
-    for base in (directory, directory.parent):
+    allowed = (directory.resolve(), directory.parent.resolve())
+    for base in allowed:
         for cand in candidates:
-            p = base / cand
-            if p.is_file():
-                return p
-            parent = p.parent
-            if parent.is_dir():
-                target = p.name.lower()
-                for entry in parent.iterdir():
-                    if entry.name.lower() == target and entry.is_file():
-                        return entry
+            cur = base
+            for part in Path(cand).parts:
+                if part in ("", "."):
+                    continue
+                if part == "..":
+                    cur = cur.parent
+                    continue
+                nxt = cur / part
+                if nxt.exists():
+                    cur = nxt
+                    continue
+                if not cur.is_dir():
+                    cur = None
+                    break
+                low = part.lower()
+                cur = next((e for e in cur.iterdir() if e.name.lower() == low), None)
+                if cur is None:
+                    break
+            if cur is not None and cur.is_file():
+                resolved = cur.resolve()
+                if any(resolved.is_relative_to(root) for root in allowed):
+                    return resolved
     return None
 
 
-def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None = None) -> list[Token]:
+def _find_asm_end(text: str, start: int) -> int | None:
+    """Find the closing `end` keyword of an `asm` block, skipping comments, strings, and `@end` labels."""
+    i = start
+    n = len(text)
+    while i < n:
+        skip = ASM_SKIP.match(text, i)
+        if skip:
+            i = skip.end()
+            continue
+        ch = text[i]
+        if ch in ("e", "E") and text[i:i + 3].lower() == "end":
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 3] if i + 3 < n else ""
+            if not (prev.isalnum() or prev in ("_", "@", ".")) and not (nxt.isalnum() or nxt == "_"):
+                return i
+        i += 1
+    return None
+
+
+def _lex_into(
+    text: str,
+    defines: frozenset[str],
+    directory: Path | None,
+    state: list[bool],
+    included: frozenset[Path],
+) -> list[Token]:
     eof = text.find("\x1a")
     if eof >= 0:
         text = text[:eof]
     out: list[Token] = []
-    far = False
-    active: list[bool] = []  # per open conditional: is its current arm compiled
+    # per open conditional: [any_arm_taken, current_arm_active, seen_else]
+    active: list[list[bool]] = []
     pending: int | None = None
     i = 0
     while i < len(text):
+        is_active = all(frame[1] for frame in active)
+        if not is_active:
+            m_skip = INACTIVE_SKIP.match(text, i)
+            if not m_skip:
+                i += 1
+                continue
+            value = m_skip.group()
+            start_pos = m_skip.start()
+            i = m_skip.end()
+            c = CONDITIONAL.match(value)
+            if c:
+                verb = c.group(1).upper()
+                if verb in ("IFDEF", "IFNDEF", "IF", "IFOPT"):
+                    active.append([True, False, False])
+                elif verb == "ELSEIF":
+                    if not active or active[-1][2]:
+                        raise ParseError(f"offset {start_pos}: unmatched {value}")
+                    active[-1][1] = False
+                elif verb == "ELSE":
+                    if not active or active[-1][2]:
+                        raise ParseError(f"offset {start_pos}: unmatched {value}")
+                    active[-1][2] = True
+                    outer_active = all(frame[1] for frame in active[:-1])
+                    take = outer_active and not active[-1][0]
+                    active[-1][1] = take
+                    if take:
+                        active[-1][0] = True
+                else:
+                    if not active:
+                        raise ParseError(f"offset {start_pos}: unmatched {value}")
+                    active.pop()
+            continue
         m = TOKEN.match(text, i)
         if not m:
             raise ParseError(f"offset {i}: cannot lex {text[i:i + 20]!r}")
         kind, value = m.lastgroup, m.group()
+        if kind == "symbol" and value == "(" and text[i:i + 2] == "(*":
+            raise ParseError(f"offset {i}: unterminated comment")
         i = m.end()
         if kind == "directive":
             c = CONDITIONAL.match(value)
@@ -109,30 +192,36 @@ def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None
                 arg = c.group(2).strip()
                 if verb in ("IFDEF", "IFNDEF"):
                     sym = arg.split()[0].upper() if arg else ""
-                    active.append((sym in defines) == (verb == "IFDEF"))
+                    cond = (sym in defines) == (verb == "IFDEF")
+                    active.append([cond, cond, False])
                 elif verb in ("IF", "IFOPT"):
-                    active.append(False)
+                    active.append([False, False, False])
                 elif verb == "ELSEIF":
-                    if not active:
+                    if not active or active[-1][2]:
                         raise ParseError(f"offset {m.start()}: unmatched {value}")
-                    active[-1] = False
+                    active[-1][1] = False
                 elif verb == "ELSE":
-                    if not active:
+                    if not active or active[-1][2]:
                         raise ParseError(f"offset {m.start()}: unmatched {value}")
-                    active[-1] = not active[-1]
+                    active[-1][2] = True
+                    take = not active[-1][0]
+                    active[-1][1] = take
+                    if take:
+                        active[-1][0] = True
                 else:
                     if not active:
                         raise ParseError(f"offset {m.start()}: unmatched {value}")
                     active.pop()
-            elif all(active) and (switch := FAR_SWITCH.search(value)):
-                far = switch.group(1) == "+"
-            elif all(active) and (inc := INCLUDE.fullmatch(value)) and directory is not None:
+            elif (inc := INCLUDE.fullmatch(value)) and directory is not None:
                 path = _resolve_include(inc.group(1), directory)
                 if path is None:
                     raise FileNotFoundError(str(directory / inc.group(1)))
-                out += lex(path.read_bytes().decode("latin-1"), defines, path.parent)[:-1]
-            continue
-        if not all(active):
+                if path in included:
+                    raise ParseError(f"offset {m.start()}: cyclic include {inc.group(1)}")
+                out += _lex_into(path.read_bytes().decode("latin-1"), defines, path.parent, state, included | {path})
+            elif sw := SWITCHES.match(value):
+                for fm in FAR_SWITCH.finditer(sw.group(1)):
+                    state[0] = fm.group(1) == "+"
             continue
         if kind == "comment":
             a = ADDRESS.fullmatch(value)
@@ -144,17 +233,25 @@ def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None
         if kind == "name" and value.lower() in KEYWORDS:
             kind = "keyword"
             if value.lower() == "asm":
-                end = re.compile(r"\bend\b", re.I).search(text, i)
-                if end is None:
+                end_pos = _find_asm_end(text, i)
+                if end_pos is None:
                     raise ParseError(f"offset {m.start()}: unterminated asm block")
-                out.append(Token("asm", text[i:end.start()], m.start()))
-                i = end.start()
+                out.append(Token("asm", text[i:end_pos], m.start()))
+                i = end_pos
                 continue
         assert kind is not None
         address = pending if kind == "keyword" and value.lower() in ROUTINE_WORDS else None
         if address is not None:
             pending = None
-        out.append(Token(kind, value, m.start(), address, far))
+        out.append(Token(kind, value, m.start(), address, state[0]))
+    if active:
+        raise ParseError("unterminated conditional directive")
+    return out
+
+
+def lex(text: str, defines: frozenset[str] = frozenset(), directory: Path | None = None) -> list[Token]:
+    norm_defines = frozenset(d.upper() for d in defines)
+    out = _lex_into(text, norm_defines, directory, [False], frozenset())
     out.append(Token("end", "", len(text)))
     return out
 
@@ -227,6 +324,9 @@ class Parser:
         return tok.kind in ("keyword", "symbol", "name") and tok.text.lower() in words
 
     def take(self) -> Token:
+        if self.i >= len(self.t) or self.t[self.i].kind == "end":
+            tok = self.peek()
+            raise ParseError(f"offset {tok.at}: unexpected end of input")
         tok = self.t[self.i]
         self.i += 1
         return tok
@@ -351,14 +451,21 @@ class Parser:
                     if self.peek().kind == "name" and self.peek().text.lower() == "absolute":
                         self.take()
                         absolute = self.expr()
+                        if self.accept(":"):
+                            absolute = ("segofs", absolute, self.expr())
                     if self.accept("="):
                         init = self.typed_const()
                     out.append(("var", names, typ, absolute, init))
                     self.expect(";")
             elif self.accept("label"):
-                labels = [self.take().text]
-                while self.accept(","):
+                labels = []
+                while True:
+                    if self.peek().kind not in ("name", "number"):
+                        tok = self.peek()
+                        raise ParseError(f"offset {tok.at}: expected label, found {tok.text!r}")
                     labels.append(self.take().text)
+                    if not self.accept(","):
+                        break
                 self.expect(";")
                 out.append(("label", labels))
             elif self.at(*ROUTINE_WORDS) or self.at("class") and self.peek(1).text.lower() in ROUTINE_WORDS:
@@ -402,15 +509,15 @@ class Parser:
         while self.peek().kind in ("name", "keyword") and self.peek().text.lower() in (
                 "far", "near", "export", "assembler", "forward", "external", "virtual", "dynamic", "override",
                 "abstract", "cdecl", "pascal", "stdcall", "register", "safecall", "overload", "reintroduce",
-                "message", "interrupt", "inline", "dispid"):
+                "message", "interrupt", "inline", "dispid") and self.peek(1).text not in (":", ","):
             word = self.take().text.lower()
             if word == "external":
                 while not self.at(";"):
                     self.take()
             elif word in ("message", "dispid"):
                 self.expr()
-            elif word in ("virtual", "dynamic") and self.peek().kind == "number":
-                self.take()
+            elif word in ("virtual", "dynamic") and not self.at(";"):
+                self.expr()
             directives.append(word)
             self.expect(";")
         return Header(kind, name, params, result, directives, start.far)
@@ -420,13 +527,16 @@ class Parser:
         if not self.accept("("):
             return out
         while not self.accept(")"):
-            mode = (self.accept("var", "const", "out") or Token("", "", 0)).text.lower()
+            if self.at("var", "const") or (self.at("out") and self.peek(1).kind == "name"):
+                mode = self.take().text.lower()
+            else:
+                mode = ""
             names = self.names()
             typ = None
             if self.accept(":"):
                 if self.accept("array"):
                     self.expect("of")
-                    typ = ("open", self.type_())
+                    typ = ("open", ("name", "const") if self.accept("const") else self.type_())
                 else:
                     typ = self.type_()
             default = self.expr() if self.accept("=") else None
@@ -441,12 +551,13 @@ class Parser:
             return ("pointer", self.type_())
         if self.accept("array"):
             dims = []
-            if self.accept("["):
+            if self.at("[", "(."):
+                close = "]" if self.take().text == "[" else ".)"
                 while True:
                     dims.append(self.simple_type())
                     if not self.accept(","):
                         break
-                self.expect("]")
+                self.expect(close)
             self.expect("of")
             return ("array", dims, self.type_())
         if self.accept("record"):
@@ -454,7 +565,7 @@ class Parser:
             self.expect("end")
             return ("record", fields, packed)
         if self.at("class", "object", "interface", "dispinterface") and not (
-            self.peek().text.lower() == "class" and self.peek(1).text == "of"
+            self.peek().text.lower() == "class" and self.peek(1).text.lower() == "of"
         ):
             kind = self.take().text.lower()
             if kind in ("class", "interface", "dispinterface") and self.at(";"):
@@ -480,9 +591,10 @@ class Parser:
         if self.accept("file"):
             return ("file", self.type_() if self.accept("of") else None)
         if self.accept("string"):
-            if self.accept("["):
+            if self.at("[", "(."):
+                close = "]" if self.take().text == "[" else ".)"
                 size = self.expr()
-                self.expect("]")
+                self.expect(close)
                 return ("string", size)
             return ("string", ("num", 255))
         if self.at("procedure", "function"):
@@ -495,15 +607,18 @@ class Parser:
                 of_object = True
             directives: list[str] = []
             convs = ("cdecl", "pascal", "stdcall", "register", "safecall", "far", "near")
-            while (self.peek().kind in ("name", "keyword") and self.peek().text.lower() in convs) or (
-                    self.at(";") and self.peek(1).kind in ("name", "keyword") and self.peek(1).text.lower() in convs):
+            while (self.peek().kind in ("name", "keyword") and self.peek().text.lower() in convs
+                   and self.peek(1).text not in (":", ",", "=")) or (
+                    self.at(";") and self.peek(1).kind in ("name", "keyword")
+                    and self.peek(1).text.lower() in convs
+                    and self.peek(2).text not in (":", ",", "=")):
                 self.accept(";")
                 directives.append(self.take().text.lower())
             return ("proc", Header(kind, "", params, result, directives), of_object)
         return self.simple_type()
 
     def simple_type(self) -> object:
-        if self.at("("):
+        if self.at("(") and not self.at_range():
             self.take()
             names = self.names()
             self.expect(")")
@@ -522,9 +637,9 @@ class Parser:
             if tok.kind == "end":
                 return False
             text = tok.text
-            if text in ("(", "["):
+            if text in ("(", "[", "(."):
                 depth += 1
-            elif text in (")", "]"):
+            elif text in (")", "]", ".)"):
                 if depth == 0:
                     return False
                 depth -= 1
@@ -538,7 +653,7 @@ class Parser:
         out: list[object] = []
         while not self.at(stop, ")"):
             if self.accept("case"):
-                tag = self.ident()
+                tag = self.dotted()
                 tag_type = None
                 if self.accept(":"):
                     tag_type = ("name", self.dotted())
@@ -592,7 +707,7 @@ class Parser:
                     else:
                         spec[word] = True
                 self.expect(";")
-                if self.peek().kind == "name" and self.peek().text.lower() == "default":
+                if self.peek().kind == "name" and self.peek().text.lower() == "default" and self.peek(1).text == ";":
                     self.take()
                     self.expect(";")
                 out.append(("property", name, typ, spec))
@@ -610,7 +725,8 @@ class Parser:
             self.take()
             if self.accept(")"):
                 return ("recconst", [])  # `packed record end = ()`
-            if self.peek().kind == "name" and self.peek(1).text == ":":
+            if (self.peek().kind == "name" or (self.peek().kind == "keyword" and self.peek().text.lower() in ("string", "file"))) \
+                    and self.peek(1).text == ":":
                 fields = []
                 while not self.accept(")"):
                     name = self.ident()
@@ -681,6 +797,9 @@ class Parser:
             var = self.designator()
             self.expect(":=")
             a = self.expr()
+            if not self.at("to", "downto"):
+                tok = self.peek()
+                raise ParseError(f"offset {tok.at}: expected 'to' or 'downto', found {tok.text!r}")
             direction = self.take().text.lower()
             b = self.expr()
             self.expect("do")
@@ -710,7 +829,7 @@ class Parser:
         if self.accept("try"):
             body = self.stmts("except", "finally")
             kind = self.take().text.lower()
-            if kind == "except" and self.at("on"):
+            if kind == "except" and self.at("on") and self.peek(1).kind == "name":
                 handler: list[object] = []
                 while self.accept("on"):
                     first = self.dotted()
@@ -728,10 +847,23 @@ class Parser:
             self.expect("end")
             return ("try", body, kind, handler)
         if self.accept("raise"):
-            return ("raise", None if self.at(";", "end", "else") else self.expr())
+            if self.at(";", "end", "else", "until", "except", "finally") or (
+                self.at("finalization") and self.peek(1).text not in (":=", "(", ".", "^", "[", "(.")
+            ):
+                return ("raise", None)
+            exc = self.expr()
+            if self.peek().kind == "name" and self.peek().text.lower() == "at":
+                self.take()
+                self.expr()
+            return ("raise", exc)
         if self.accept("goto"):
+            if self.peek().kind not in ("name", "number"):
+                tok = self.peek()
+                raise ParseError(f"offset {tok.at}: expected label, found {tok.text!r}")
             return ("goto", self.take().text)
-        if self.at(";", "end", "until", "else", "except", "finally", "finalization"):
+        if self.at(";", "end", "until", "else", "except", "finally") or (
+            self.at("finalization") and self.peek(1).text not in (":=", "(", ".", "^", "[", "(.")
+        ):
             return ("empty",)
         left = ("addr", self.designator()) if self.accept("@") else self.designator()
         if self.accept(":="):
@@ -787,17 +919,19 @@ class Parser:
         if self.accept("+"):
             return self.factor()
         if self.accept("@"):
-            return ("addr", self.designator())
+            return ("addr", ("addr", self.designator()) if self.accept("@") else self.designator())
         if self.accept("nil"):
             return self.postfix(("nil",))
         if self.at("[", "(."):
-            self.take()
+            close = "]" if self.take().text == "[" else ".)"
             elems = []
-            while not self.at("]", ".)"):
+            while not self.at(close):
                 lo = self.expr()
                 elems.append(("range", lo, self.expr()) if self.accept("..") else lo)
-                self.accept(",")
-            self.take()
+                if not self.accept(",") and not self.at(close):
+                    tok = self.peek()
+                    raise ParseError(f"offset {tok.at}: expected ',' or {close!r}, found {tok.text!r}")
+            self.expect(close)
             return ("set", elems)
         if self.accept("("):
             e = self.expr()
@@ -825,11 +959,11 @@ class Parser:
             elif self.accept("^"):
                 e = ("deref", e)
             elif self.at("[", "(."):
-                self.take()
+                close = "]" if self.take().text == "[" else ".)"
                 idx = [self.expr()]
                 while self.accept(","):
                     idx.append(self.expr())
-                self.take()
+                self.expect(close)
                 e = ("index", e, idx)
             elif self.accept("("):
                 args = []
@@ -840,7 +974,9 @@ class Parser:
                         if self.accept(":"):
                             a = ("width", a, self.expr())
                     args.append(a)
-                    self.accept(",")
+                    if not self.accept(",") and not self.at(")"):
+                        tok = self.peek()
+                        raise ParseError(f"offset {tok.at}: expected ',' or ')', found {tok.text!r}")
                 e = ("call", e, args)
             else:
                 return e

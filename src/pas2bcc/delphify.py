@@ -24,8 +24,12 @@ MOD_REGISTER, RM_BX_DIRECT, RM_BX_BASE, RM_DI_BASE = 3, 3, 7, 5
 REG_BX, REG_DI = 3, 7
 FORBIDDEN = {x86.X86_REG_DI, x86.X86_REG_BL, x86.X86_REG_BH}
 TWO_BYTE_ESCAPE = 0x0F
-# Opcodes whose ModRM reg field is not a general register (opcode extension or segment register).
-REG_FIELD_NOT_GPR = {0x8C, 0x8E, 0x80, 0x81, 0x82, 0x83, 0x8F, 0xC0, 0xC1, 0xC6, 0xC7, 0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7, 0xFE, 0xFF}
+# Opcodes whose ModRM reg field is not a general register (opcode extension, segment register, or x87 FPU).
+REG_FIELD_NOT_GPR = {
+    0x8C, 0x8E, 0x80, 0x81, 0x82, 0x83, 0x8F, 0xC0, 0xC1, 0xC6, 0xC7,
+    0xD0, 0xD1, 0xD2, 0xD3, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
+    0xF6, 0xF7, 0xFE, 0xFF,
+}
 # `op r, r/m` with the same register twice -> the `op r/m, r` encoding Delphi emits (or, and, sub, xor).
 SAME_REGISTER_DIRECTION = {0x0A: 0x08, 0x0B: 0x09, 0x22: 0x20, 0x23: 0x21, 0x2A: 0x28, 0x2B: 0x29, 0x32: 0x30, 0x33: 0x31}
 # `case` dispatch: Delphi encodes `mov bx, ax` as 89 C3 (other register moves keep 8B).
@@ -36,11 +40,16 @@ JMP_CS_TABLE = b"\x2e\xff\xa7"  # jmp word ptr cs:[bx+disp16]
 MOV_AH_ZERO, XOR_AH_AH = b"\xb4\x00", b"\x30\xe4"
 FLAG_WRITERS = {"add", "sub", "and", "or", "xor", "cmp", "test", "neg"}
 FLAG_SHIFTS = {"shl", "sal", "shr", "sar"}
-FLAG_READERS = {"adc", "sbb", "lahf", "pushf", "rcl", "rcr", "cmc", "into"}
+FLAG_READERS = {"adc", "sbb", "lahf", "pushf", "rcl", "rcr", "cmc", "into",
+                "loope", "loopz", "loopne", "loopnz", "aaa", "aas", "daa", "das", "salc"}
 
 
 def _index(data: bytes, pos: int) -> tuple[int, int]:
+    if pos >= len(data):
+        raise ValueError("truncated OMF index")
     if data[pos] & 0x80:
+        if pos + 1 >= len(data):
+            raise ValueError("truncated 2-byte OMF index")
         return ((data[pos] & 0x7F) << 8) | data[pos + 1], pos + 2
     return data[pos], pos + 1
 
@@ -48,7 +57,11 @@ def _index(data: bytes, pos: int) -> tuple[int, int]:
 def _records(raw: bytes) -> list[list]:
     out, pos = [], 0
     while pos < len(raw):
+        if pos + 3 > len(raw):
+            raise ValueError("truncated OMF record header")
         length = struct.unpack_from("<H", raw, pos + 1)[0]
+        if length < 1 or pos + 3 + length > len(raw):
+            raise ValueError(f"invalid OMF record length {length} at {pos:#x}")
         out.append([raw[pos], bytearray(raw[pos + 3:pos + 2 + length])])
         pos += 3 + length
     return out
@@ -59,15 +72,20 @@ def _rename_bx(code: bytearray, start: int, end: int, md: capstone.Cs) -> bool:
         return False
     edits: list[tuple[int, int]] = []
     indexes = False  # Delphi keeps a mere value in BX too
-    bx_argument = False  # BX written by the instruction before: a register argument when a call follows
+    bx_argument = False  # BX written since last read/transfer: a register argument when a call follows
+    cursor = start
     for ins in md.disasm(bytes(code[start:end]), start):
+        cursor = ins.address + ins.size
         read, written = ins.regs_access()
         regs = set(read) | set(written)
         if regs & FORBIDDEN:
             return False
         if ins.mnemonic in ("call", "lcall") and bx_argument:
             return False  # System's LongInt helpers take an operand in BX:CX
-        bx_argument = x86.X86_REG_BX in written
+        if x86.X86_REG_BX in written:
+            bx_argument = True
+        elif x86.X86_REG_BX in read or ins.group(capstone.CS_GRP_JUMP) or ins.group(capstone.CS_GRP_RET):
+            bx_argument = False
         if x86.X86_REG_BX not in regs:
             continue
         if not ins.modrm_offset:
@@ -90,7 +108,7 @@ def _rename_bx(code: bytearray, start: int, end: int, md: capstone.Cs) -> bool:
         if new == modrm:
             return False  # BX reached some other way; leave the function alone
         edits.append((ins.address + ins.modrm_offset, new))
-    if not indexes:
+    if not indexes or cursor != end:
         return False
     for at, value in edits:
         code[at] = value
@@ -98,7 +116,7 @@ def _rename_bx(code: bytearray, start: int, end: int, md: capstone.Cs) -> bool:
 
 
 def _frame_fixes(code: bytearray, start: int, end: int, md: capstone.Cs) -> None:
-    if code[start:start + 3] != b"\x55\x8b\xec":
+    if end - start < 3 or code[start:start + 3] != b"\x55\x8b\xec":
         return
     code[start + 1:start + 3] = b"\x89\xe5"
     instructions = list(md.disasm(bytes(code[start:end]), start))
@@ -113,7 +131,7 @@ def _flags_dead_after(instructions: list, i: int, targets: set[int]) -> bool:
     """True when no path from instruction i reads the flags before something rewrites them all."""
     for ins in instructions[i + 1:]:
         name = ins.mnemonic
-        if ins.address in targets or name == "jmp":
+        if ins.address in targets or name in ("jmp", "ljmp"):
             return False
         if (name.startswith("j") or name.startswith("set") or name.startswith("cmov")) or name in FLAG_READERS:
             return False
@@ -134,7 +152,7 @@ def _idiom_fixes(code: bytearray, start: int, end: int, md: capstone.Cs) -> None
             modrm = ins.bytes[1]
             if modrm >> 6 == MOD_REGISTER and (modrm >> 3) & 7 == modrm & 7:
                 code[ins.address] = SAME_REGISTER_DIRECTION[ins.bytes[0]]
-        elif bytes(ins.bytes) == MOV_BX_AX_8B and instructions[i + 1].mnemonic == "shl":
+        elif bytes(ins.bytes) == MOV_BX_AX_8B and i + 1 < len(instructions) and instructions[i + 1].mnemonic == "shl":
             code[ins.address:ins.address + 2] = MOV_BX_AX_89
         elif len(ins.bytes) == 3 and ins.bytes[0] == 0x83 and ins.bytes[1] in AX_IMM8:
             code[ins.address:ins.address + 3] = bytes([AX_IMM8[ins.bytes[1]]]) + struct.pack("<h", struct.unpack("b", ins.bytes[2:3])[0])
@@ -145,7 +163,7 @@ def _idiom_fixes(code: bytearray, start: int, end: int, md: capstone.Cs) -> None
 def _tables(code: bytes) -> set[int]:
     """Offsets of the jump tables the code dispatches through."""
     out, at = set(), code.find(JMP_CS_TABLE)
-    while at >= 0:
+    while 0 <= at <= len(code) - len(JMP_CS_TABLE) - 2:
         out.add(struct.unpack_from("<H", code, at + len(JMP_CS_TABLE))[0])
         at = code.find(JMP_CS_TABLE, at + 1)
     return out
@@ -182,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     publics.sort()
     tables = {seg: _tables(bytes(data)) for seg, data in code.items()}
     for i, (seg, start) in enumerate(publics):
+        if seg not in code:
+            continue
         end = publics[i + 1][1] if i + 1 < len(publics) and publics[i + 1][0] == seg else len(code[seg])
         end = min([end, *(t for t in tables[seg] if start < t < end)])  # the next routine's jump tables are data
         _rename_bx(code[seg], start, end, md)

@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 
 from pas2bcc.cases import Types, joined, outer
-from pas2bcc.loops import bracket_pairs, closing, masked
+from pas2bcc.loops import _blank_match, bracket_pairs, closing, masked
 from pas2bcc.stores import direct, is_constant
+
+_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
 LEVELS = [{"==", "!=", "<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/", "%"}]
 SPACE = r"[ \t]*(?:\\?\n[ \t]*)?"
@@ -37,18 +39,19 @@ _LONG_LIT_RE = re.compile(r"\d[Uu]?[Ll]\b")
 def bare(expression: str) -> str:
     """An expression without the brackets around it."""
     expression = expression.strip()
-    while expression.startswith("(") and closing(expression, 0) == len(expression) - 1:
+    while expression.startswith("(") and closing(masked(expression), 0) == len(expression) - 1:
         expression = expression[1:-1].strip()
     return expression
 
 
 def subscripts(expression: str, values: dict[str, str]) -> int:
     """The most varying subscripts of one cell anywhere in an expression, with those its row needs while the column waits."""
+    blank = masked(expression)
     most, i = 0, 0
-    while (i := expression.find("[", i)) >= 0:
+    while (i := blank.find("[", i)) >= 0:
         count, row = 0, 0
-        while expression[i:i + 1] == "[":
-            close = closing(expression, i)
+        while blank[i:i + 1] == "[":
+            close = closing(blank, i)
             inside = expression[i + 1:close]
             count += not is_constant(inside, values)
             most, i = max(most, count + row - 1 if row > 1 else 0), close + 1
@@ -60,6 +63,7 @@ def subscripts(expression: str, values: dict[str, str]) -> int:
 class Operands:
     def __init__(self, text: str) -> None:
         self.text, self.blank, self.types = text, masked(text), Types(text)
+        self._nocomment = _COMMENT_RE.sub(_blank_match, text) if "/*" in text else text
         self.close = bracket_pairs(self.blank)
         self.count: list[str] = []
 
@@ -119,7 +123,7 @@ class Operands:
                 return f"{lead}{signed}({load} = {left[len(lead):].rstrip()}, {load}) {self.text[middle:after]}{right}"
             return plain
         self.count.append(f"{joined(self.text[start:middle])} {m[1]} {joined(self.text[after:end])}")
-        ahead, behind = self.blank[start:middle], self.blank[after:end]  # comments are blank here
+        ahead, behind = self._nocomment[start:middle], self._nocomment[after:end]  # comments blanked, literals intact
         lead = left[:len(ahead) - len(ahead.lstrip(" \n\\\t"))]
         kept = len(behind) - len(behind.rstrip(" \n\\\t"))
         tail = right[len(right) - kept:]
@@ -209,10 +213,10 @@ class Operands:
         """int, uint16_t, byte or long; None for anything else."""
         try:
             j = joined(expression)
-            if _ABS_RE.fullmatch(j):
-                return "int"
             js = j.strip()
-            if _LONG_CALL_RE.fullmatch(js) and closing(js, js.index("(")) == len(js) - 1:
+            if _ABS_RE.fullmatch(js) and closing(masked(js), js.index("(")) == len(js) - 1:
+                return "int"
+            if _LONG_CALL_RE.fullmatch(js) and closing(masked(js), js.index("(")) == len(js) - 1:
                 return "long"
             e = self.types.expanded(expression, at).strip()
             while e.startswith("(") and closing(e, 0) == len(e) - 1:

@@ -14,9 +14,11 @@ Access: ["field", off, width] | ["call", "seg:off", pushed_words_incl_self] | ["
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -52,9 +54,9 @@ def question_source(i: int, q: tuple) -> str:
     if kind == "size":
         return f"function P{i}: Word; begin P{i} := SizeOf({q[1]}); end;"
     if kind == "member":
-        return f"procedure P{i}(X: {q[1]}); begin X.{q[2]} := X.{q[2]}; end;"
+        return f"procedure P{i}(X: {q[1]});\nbegin\n  X.{q[2]} :=\n    X.{q[2]};\nend;"
     if kind == "method":
-        return f"procedure P{i}(X: {q[1]}); begin X.{q[2]}; end;"
+        return f"procedure P{i}(X: {q[1]});\nbegin\n  X.{q[2]};\nend;"
     if kind in BASM_KINDS:
         return f"procedure P{i}; assembler; asm call {q[1]} end;"
     raise ValueError(f"unknown question {q}")
@@ -65,6 +67,7 @@ class Oracle:
         self.cache_path, self.work = cache, work
         self.delphi_image = delphi_image
         self.answers: dict[str, object] = json.loads(cache.read_text()) if cache.is_file() else {}
+        self._lock = threading.Lock()
 
     def known(self, q: tuple) -> bool:
         return json.dumps(q) in self.answers
@@ -72,16 +75,31 @@ class Oracle:
     def get(self, q: tuple) -> object:
         return self.answers.get(json.dumps(q))
 
+    def _save_cache(self) -> None:
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.cache_path.parent, prefix=f".{self.cache_path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.answers, indent=0, sort_keys=True))
+            os.replace(tmp, self.cache_path)
+        except Exception:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
     def ask(self, questions: list[tuple]) -> None:
         """A BASM name's unit is asked first: a scope without that unit rejects the name, so no probe is spent on it."""
         todo = list(dict.fromkeys(q for q in questions if not self.known(q)))
+        dirty = False
         names = {q[1] for q in todo if q[0] == "basm"}
         if names:
             self.ask([("unit", name) for name in sorted(names)])
             for q in [q for q in todo if q[0] == "basm"]:
                 unit = self.get(("unit", q[1]))
-                if unit is None or unit != LIBRARY_UNIT and unit not in q[2]:
-                    self.answers[json.dumps(q)] = None
+                scope_units = {u.lower() for u in q[2]}
+                if not isinstance(unit, str) or (unit.lower() != LIBRARY_UNIT.lower() and unit.lower() not in scope_units):
+                    with self._lock:
+                        self.answers[json.dumps(q)] = None
+                    dirty = True
                     todo.remove(q)
         if todo:
             groups: dict[tuple, list[tuple]] = {}
@@ -91,8 +109,9 @@ class Oracle:
             with ThreadPoolExecutor(PARALLEL_PROBES) as pool:
                 while batches:
                     batches = [half for halves in pool.map(lambda batch: self.run(*batch), batches) for half in halves]
-            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(json.dumps(self.answers, indent=0, sort_keys=True))
+            dirty = True
+        if dirty:
+            self._save_cache()
 
     def run(self, todo: list[tuple], uses: tuple[str, ...]) -> list[tuple[list[tuple], tuple[str, ...]]]:
         """Run one DCC batch; on error, return sub-batches around the failing question (or halves if unnamed)."""
@@ -108,7 +127,8 @@ class Oracle:
         if bad is None:
             parts = [todo[:len(todo) // 2], todo[len(todo) // 2:]]
         else:
-            self.answers[json.dumps(todo[bad])] = None
+            with self._lock:
+                self.answers[json.dumps(todo[bad])] = None
             rest = todo[bad + 1:]
             parts = [todo[:bad], rest[:len(rest) // 2], rest[len(rest) // 2:]]
         return [(part, uses) for part in parts if part]
@@ -118,13 +138,20 @@ class Oracle:
         text = (work / "PROBE.MAP").read_text(errors="replace")
         found = PUBLIC.findall(text)
         units = [(int(s, 16), int(o, 16), int(n, 16), unit) for s, o, n, unit in UNIT_CODE.findall(text)]
+        probe_spans = [(s, o, o + n) for s, o, n, u in units if u.upper() == "PROBE"]
         starts = sorted((int(s, 16), int(o, 16), n) for s, o, n in found)  # every public bounds a routine
         for k, (segment, offset, name) in enumerate(starts):
             probe = PROBE_NAME.fullmatch(name)
-            if probe:
-                index = int(probe.group(1))
-                end = next((o for s, o, _ in starts[k + 1:] if s == segment), None)
-                answer = classify(image, segment, offset, end, todo[index])
+            if not probe:
+                continue
+            index = int(probe.group(1))
+            if not 0 <= index < len(todo):
+                continue
+            if probe_spans and not any(s == segment and lo <= offset < hi for s, lo, hi in probe_spans):
+                continue
+            end = next((o for s, o, _ in starts[k + 1:] if s == segment and o > offset), None)
+            answer = classify(image, segment, offset, end, todo[index])
+            with self._lock:
                 self.answers[json.dumps(todo[index])] = unit_of(answer, units) if todo[index][0] == "unit" else answer
 
     def compile(self, todo: list[tuple], uses: tuple[str, ...], work: Path) -> bool:
@@ -141,9 +168,14 @@ class Oracle:
         text = f"{head}{body}\nbegin\n" + "\n".join(refs) + "\nend.\n"
         (work / "PROBE.DPR").write_text(text, encoding="latin-1")
         # DCC is a 16-bit DOS program in a Docker image; no in-process API exists
-        subprocess.run(["docker", "run", "--rm", "-v", f"{work}:/work", "-w", "/work", "--entrypoint", "dcc",
-                        self.delphi_image, "-GD", "PROBE.DPR"], capture_output=True, check=False)
-        return (work / "PROBE.EXE").is_file() and (work / "PROBE.MAP").is_file()
+        proc = subprocess.run(["docker", "run", "--rm", "-v", f"{work.resolve()}:/work", "-w", "/work", "--entrypoint", "dcc",
+                               self.delphi_image, "-GD", "PROBE.DPR"], capture_output=True, text=True, check=False)
+        if (work / "PROBE.EXE").is_file() and (work / "PROBE.MAP").is_file():
+            return True
+        if proc.returncode in (125, 126, 127) or not (work / "dccout.txt").is_file():
+            detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            raise RuntimeError(f"DCC probe runner failed: {detail}")
+        return False
 
 
 def probe_head(uses: tuple[str, ...]) -> str:
@@ -222,6 +254,11 @@ def classify(image: NeImage, segment: int, start: int, end: int | None, q: tuple
     if not accesses:
         return None
     read, write = accesses[0], accesses[-1]
-    if read[0] == "field" and len(accesses) > 2:  # a 4-byte field moves as two words
-        read = write = ["field", read[1], sum(a[2] for a in accesses if a[0] == "field") // 2]
+    flds = [a for a in accesses if a[0] == "field"]
+    if all(a[0] == "field" for a in accesses) and len(accesses) > 2:  # a 4-byte field moves as two words
+        read = write = ["field", min(a[1] for a in flds), sum(a[2] for a in flds) // 2]
+    elif read[0] == "field" and write[0] != "field" and len(flds) > 1:
+        read = ["field", min(a[1] for a in flds), sum(a[2] for a in flds)]
+    elif read[0] != "field" and write[0] == "field" and len(flds) > 1:
+        write = ["field", min(a[1] for a in flds), sum(a[2] for a in flds)]
     return {"read": read, "write": write}

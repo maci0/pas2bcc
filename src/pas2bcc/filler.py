@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pas2bcc.config import DEFAULT_EXCLUDED_UNITS
 from pas2bcc.link import Routine
+from pas2bcc.loops import masked
 from pas2bcc.omf import SEGMENT_TARGET
 from pas2bcc.oracle import PROBE_USES, Oracle
 from pas2bcc.pascal import lex, string_value
@@ -46,7 +47,7 @@ MOV_IMMEDIATE_SIZE = 3  # mov ax, imm16
 LOCATION_OFFSET, LOCATION_SEGMENT = 1, 2  # OMF fixup locations
 POINTER_PAIR = 8  # bytes after an offset fixup in which its selector fixup belongs to the same pointer
 
-INCLUDE = re.compile(r'^#include "([\w./]+)"[^\n]*\n', re.M)
+INCLUDE = re.compile(r'^#include "([\w./-]+)"[^\n]*(?:\n|$)', re.M)
 SIGNIFICANT = 31  # characters of a C name Borland keeps
 DEFINE = re.compile(r"^#define\s+(\w+)(.*)$", re.M)
 LITERAL_OFFSET = re.compile(r"\bCODE_LITERAL\((0x\w+)\)")
@@ -62,15 +63,17 @@ DATA_READ_SIZE = 3  # mov al, moffs8
 def routine_span(text: str, start: int) -> tuple[int, int, str]:
     """(header end, body end, header) of the top-level routine whose header starts at `start`."""
     depth, i = 0, start
-    while True:
+    while i < len(text):
         ch = text[i]
         depth += ch == "("
         depth -= ch == ")"
         if ch == ";" and depth == 0:
             break
         i += 1
+    else:
+        raise SystemExit(f"unterminated routine header at offset {start}")
     header_end = i + 1
-    end = re.compile(r"^end;[ \t]*\r?\n", re.M).search(text, header_end)
+    end = re.compile(r"^end;[ \t]*(?:\r?\n|$)", re.I | re.M).search(text, header_end)
     if end is None:
         raise SystemExit(f"no top-level `end;` after offset {start}")
     return header_end, end.end(), text[start:header_end]
@@ -98,7 +101,10 @@ def swap_unit(text: str, addresses: list[int], link: str) -> str:
         raise SystemExit(f"C must cover exactly the removed routines and their nested ones: {sorted(map(hex, covered ^ set(addresses)))}")
     out.append(text[cursor:])
     joined = "".join(out)
-    final = joined.rindex("end.")
+    ends = list(re.finditer(r"\bend\.", joined, re.I))
+    if not ends:
+        raise SystemExit("no final `end.` in unit")
+    final = ends[-1].start()
     return joined[:final] + link + newline + joined[final:]
 
 
@@ -161,15 +167,20 @@ def fill_unit(text: str, fills: dict[int, int], calls: dict[int, list[tuple[str,
 
 
 def flatten(source: Path, seen: set[str] | None = None, *, c_root: Path = C_ROOT, c_include: Path = C_INCLUDE) -> str:
-    """Inline each `#include "x.h"` from `c_root`/`c_include` once for Borland C++ and `asmopt.py`."""
+    """Inline each `#include "x.h"` from `source.parent`/`c_root`/`c_include` once for Borland C++ and `asmopt.py`."""
     seen = set() if seen is None else seen
 
     def inline(m: re.Match[str]) -> str:
-        if m.group(1) in seen:
+        rel = m.group(1)
+        if rel in seen:
             return ""
-        seen.add(m.group(1))
-        path = c_root / m.group(1) if (c_root / m.group(1)).is_file() else c_include / m.group(1)
-        return flatten(path, seen, c_root=c_root, c_include=c_include)
+        seen.add(rel)
+        for base in (source.parent, c_root, c_include):
+            candidate = base / rel
+            if candidate.is_file():
+                body = flatten(candidate, seen, c_root=c_root, c_include=c_include)
+                return body if not body or body.endswith("\n") else body + "\n"
+        raise FileNotFoundError(f"{source}: missing #include \"{rel}\"")
 
     return INCLUDE.sub(inline, source.read_text(encoding="latin-1"))
 
@@ -179,7 +190,14 @@ def plain_types(text: str) -> str:
     aliases = {m[2]: m[1] for m in ALIAS_TYPE.finditer(text)}
     if not aliases:
         return text
-    return re.sub(rf"\b(?:{'|'.join(aliases)})\b", lambda m: aliases[m[0]], ALIAS_TYPE.sub("", text))
+    stripped = ALIAS_TYPE.sub("", text)
+    blank = masked(stripped)
+    pattern = re.compile(rf"\b(?:{'|'.join(map(re.escape, aliases))})\b")
+    out, at = [], 0
+    for m in pattern.finditer(blank):
+        out += [stripped[at:m.start()], aliases[m[0]]]
+        at = m.end()
+    return "".join(out) + stripped[at:]
 
 
 def target_of(routine: Routine, position: int, name: str,
@@ -244,7 +262,7 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
                     if kind == 0 and "@" in name}
     oracle.ask([("basm", p, scope) for scope in set(scopes.values())
                 for p in [*spelled.values(), *set(constructors.values())]])
-    system = symbols[SYSTEM_STAND_IN[0]][1]
+    system = symbols[SYSTEM_STAND_IN[0]][1] if SYSTEM_STAND_IN[0] in symbols else None
     per_scope: dict[tuple[str, ...], tuple[dict, dict, dict]] = {}
     for scope in set(scopes.values()):
         ok = {name for name in library
@@ -263,7 +281,7 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
     for _, routine in candidates.values():
         for position, name, _, _ in routine.fixups:
             kind, segment, offset = target_of(routine, position, name, symbols)
-            if kind == 0 and routine.code[position - 1] == NEAR_CALL:
+            if kind == 0 and position >= 1 and routine.code[position - 1] == NEAR_CALL:
                 pushes.setdefault((segment, offset), []).append(position >= 2 and routine.code[position - 2] == PUSH_CS)
     far_callee = {k for k, v in pushes.items() if all(v)}
     out: dict[int, list[tuple[str, int]]] = {}
@@ -275,13 +293,13 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
         return {k: v for k, v in per_scope[scopes[path]][0].items()
                 if home.get(k, path.stem.lower()).rstrip("!") == path.stem.lower() or home.get(k) in visible}
 
-    named = {target_of(r, q, n, symbols)[1:] for path, r in candidates.values() for k in [visible_callable(path)]
-             for q, n, _, _ in r.fixups if target_of(r, q, n, symbols)[1:] in k}
+    named = {t[1:] for path, r in candidates.values() for k in [visible_callable(path)]
+             for q, n, _, _ in r.fixups if (t := target_of(r, q, n, symbols))[0] == 0 and t[1:] in k}
     for address, (path, routine) in candidates.items():
         _, imports, extra = per_scope[scopes[path]]
         callable_here = visible_callable(path)
         imports = {**imports, **own_imports(path, symbols)}
-        stand_in = {system: SYSTEM_STAND_IN[1]}
+        stand_in = {system: SYSTEM_STAND_IN[1]} if system is not None else {}
         for (segment, _), name in sorted(callable_here.items()):
             stand_in.setdefault(segment, name)
         for segment, name in extra.items():
@@ -292,7 +310,7 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
         selectors = {p for p, _, location, _ in routine.fixups if location == LOCATION_SEGMENT}
         for position, name, location, segment_relative in routine.fixups:
             kind, segment, offset = target_of(routine, position, name, symbols)
-            code = routine.code[position - 1]
+            code = routine.code[position - 1] if position >= 1 else -1
             if name in SOLE_BUILTINS or kind == 0 and code in (NEAR_CALL, FAR_CALL) and (segment, offset) in names \
                     and (segment, offset) not in callable_here and (segment, offset) not in named:
                 unreachable.add(address)
@@ -343,8 +361,13 @@ def filler_calls(units: Path, candidates: dict[int, tuple[Path, Routine]],
 
 def shorten_long_names(units: Path) -> None:
     """Rename plain routines exceeding `BASM_IDENTIFIER` characters in staged Pascal sources."""
-    files = [*units.glob("*.PAS"), *units.glob("*.INC")]
-    texts = {f: f.read_bytes().decode("latin-1") for f in files}
+    files = [*units.glob("*.PAS"), *units.glob("*.DPR"), *units.glob("*.INC")]
+    texts: dict[Path, str] = {}
+    for f in files:
+        raw = f.read_bytes()
+        if f.suffix.upper() == ".INC" and (b"\x00" in raw or raw[:1] == b"\x80"):
+            continue  # skip staged binary OMF object .INC files
+        texts[f] = raw.decode("latin-1")
     long = sorted({m.group(1) for t in texts.values()
                    for m in re.finditer(r"^(?:procedure|function)\s+(\w+)\b(?!\.)", t, re.I | re.M)
                    if len(m.group(1)) > BASM_IDENTIFIER}, key=str.lower)
@@ -406,6 +429,8 @@ def check_literals(segment: bytes, address: int, literals: list[str], tables: li
     at = address & 0xFFFF
     for spelled in reversed(literals):
         at -= literal_size(spelled)
+        if at < 0:
+            raise SystemExit(f"{address:#x}: string literal {spelled} underflows segment start")
         if spelled in tables:
             continue
         text = string_value(spelled).encode("latin-1")

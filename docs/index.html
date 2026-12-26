@@ -132,7 +132,7 @@
         flex-direction: column;
       }
       .modules-panes > .win2k-infopane {
-        width: auto;
+        width: auto !important;
       }
       .modules-panes > .win2k-splitter {
         display: none;
@@ -141,7 +141,7 @@
   </style>
 </head>
 <body>
-  <section class="win2k-window app-window" aria-labelledby="app-title">
+  <div class="win2k-window app-window">
     <header class="win2k-titlebar">
       <img src="vendor/win2kcss/icons/program.svg" width="16" height="16" alt="">
       <h1 class="win2k-titlebar-text" id="app-title">pas2bcc v0.7.0 - Pascal to Borland C++ 3.1 Lowering Pipeline</h1>
@@ -234,8 +234,8 @@ C:\&gt; pytest -q
 
           <fieldset class="win2k-groupbox" data-help="Click any CLI entry point (or use Up/Down arrows) to inspect its command-line usage.">
             <legend>Installed CLI Entry Points</legend>
-            <ul class="win2k-expandlist cli-expandlist" role="listbox" aria-label="Installed CLI entry points">
-              <li class="win2k-expandlist-item" role="option" aria-selected="true">
+            <ul class="win2k-expandlist cli-expandlist" aria-label="Installed CLI entry points">
+              <li class="win2k-expandlist-item" aria-selected="true">
                 <button type="button" class="win2k-expandlist-head">
                   <img src="vendor/win2kcss/icons/run.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-build</code></span>
@@ -246,7 +246,7 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-build [--check] [--target NAME] [--edition NAME] [units ...]</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" role="option" aria-selected="false">
+              <li class="win2k-expandlist-item" aria-selected="false">
                 <button type="button" class="win2k-expandlist-head">
                   <img src="vendor/win2kcss/icons/script.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-convert</code></span>
@@ -257,7 +257,7 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-convert [--entry-dpr APP.DPR] [--converted] [--show NAME] [units ...]</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" role="option" aria-selected="false">
+              <li class="win2k-expandlist-item" aria-selected="false">
                 <button type="button" class="win2k-expandlist-head">
                   <img src="vendor/win2kcss/icons/chip.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-asmopt</code></span>
@@ -268,7 +268,7 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-asmopt [--splice] input.asm output.asm source.c</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" role="option" aria-selected="false">
+              <li class="win2k-expandlist-item" aria-selected="false">
                 <button type="button" class="win2k-expandlist-head">
                   <img src="vendor/win2kcss/icons/package.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-delphify</code></span>
@@ -279,7 +279,7 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-delphify input.obj output.obj</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" role="option" aria-selected="false">
+              <li class="win2k-expandlist-item" aria-selected="false">
                 <button type="button" class="win2k-expandlist-head">
                   <img src="vendor/win2kcss/icons/check.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-callees</code></span>
@@ -360,8 +360,8 @@ C:\&gt; pytest -q
               <img src="vendor/win2kcss/icons/tree.svg" width="16" height="16" alt="">
               <span>Package Modules - click headers to sort, drag headers to reorder</span>
             </div>
-            <div class="win2k-listview modules-list" id="modules-list" tabindex="0" role="region" aria-label="Package modules" data-help="Click column headers to sort, drag column headers to reorder, or select a row to inspect it on the left.">
-              <table class="win2k-table" data-reorder>
+            <div class="win2k-listview modules-list" id="modules-list" tabindex="0" role="group" aria-label="Package modules" data-help="Click column headers to sort, drag column headers to reorder, or select a row to inspect it on the left.">
+              <table class="win2k-table" role="grid" data-reorder>
                 <thead>
                   <tr>
                     <th scope="col" aria-sort="ascending"><button type="button">Stage</button></th>
@@ -451,7 +451,7 @@ defines = ["ENGLISH", "SPLICE"]</pre>
       <span class="win2k-statusbar-pane">UI: win2kcss</span>
       <span class="win2k-grip" aria-hidden="true"></span>
     </footer>
-  </section>
+  </div>
 
   <script>
     const bindToggle = (id, cls) => {

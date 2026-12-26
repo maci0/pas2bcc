@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 
+from pas2bcc.cases import outer
 from pas2bcc.loops import closing, masked
 
 BASED = {
@@ -35,21 +36,22 @@ def start_of(blank: str, end: int) -> int:
     """Where the operand that ends before a subscript starts."""
     k = end
     while True:
-        if blank[k - 1] in ")]":
+        if k > 0 and blank[k - 1] in ")]":
             depth = 0
-            while True:
+            while k > 0:
                 k -= 1
                 depth += (blank[k] in ")]") - (blank[k] in "([")
                 if depth == 0:
                     break
-            if blank[k] == "[":
+            if blank[k:k + 1] == "[":
                 continue
-        while re.match(r"\w", blank[k - 1:k]):
+        while k > 0 and re.match(r"\w", blank[k - 1:k]):
             k -= 1
-        if blank[k - 2:k] == "->":
-            k -= 2
-        elif blank[k - 1:k] == ".":
-            k -= 1
+        trimmed = blank[:k].rstrip(" \t\\\n")
+        if trimmed.endswith("->"):
+            k = len(trimmed[:-2].rstrip(" \t\\\n"))
+        elif trimmed.endswith("."):
+            k = len(trimmed[:-1].rstrip(" \t\\\n"))
         else:
             return k
 
@@ -76,6 +78,9 @@ def spell_based(text: str) -> str:
         end = closing(blank, m.start())
         last = re.search(r"\s(?:\\\s*)?- (\w+)$", blank[m.end():end])
         if last is None:
+            continue
+        prefix = blank[m.end():m.end() + last.start()]
+        if not prefix.strip(" \t\n\\") or re.search(r"[?:,]|&&|\|\||==|!=|<<|>>|[|^&<>]", outer(prefix).replace("->", "")):
             continue
         start = start_of(blank, m.start())
         if last[1] in BASED.get(table_name(blank[start:m.start()]), ()):

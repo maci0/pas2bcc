@@ -16,34 +16,35 @@ else
     done
 fi
 c="${PAS2BCC_C_ROOT:-$root/src/c}"
+if [ ! -d "$c" ]; then
+    echo "C directory not found: $c" >&2
+    exit 1
+fi
 subdirs="${PAS2BCC_C_SUBDIRS:-game render ui}"
-search_dirs=""
+set --
 for d in $subdirs; do
     if [ -d "$c/$d" ]; then
-        search_dirs="$search_dirs $c/$d"
+        set -- "$@" "$c/$d"
     fi
 done
-if [ -z "$search_dirs" ]; then
-    search_dirs="$c"
+if [ "$#" -eq 0 ]; then
+    set -- "$c"
 fi
-# shellcheck disable=SC2086 # word splitting of directory list is intended
-units=$(find $search_dirs -name '*.c' | sort)
-headers=$(find "$c" -name '*.h' | sort)
 status=0
-# shellcheck disable=SC2086 # word splitting of the file lists is intended; paths have no spaces
-clang-format --dry-run -Werror --style="file:$c/.clang-format" $units $headers || status=1
-# shellcheck disable=SC2086
-cppcheck -q -j 4 --std=c89 --language=c -I "$c" -I "$c/include" --enable=warning,style,portability \
-    --suppressions-list="$c/cppcheck.supp" --error-exitcode=1 $units || status=1
+{ find "$@" -name '*.c' -print0; find "$c" -name '*.h' -print0; } | xargs -0 -r clang-format --dry-run -Werror --style="file:$c/.clang-format" || status=1
+find "$@" -name '*.c' -print0 | xargs -0 -r cppcheck -q -j 4 --std=c89 --language=c -I "$c" -I "$c/include" --enable=warning,style,portability \
+    --suppressions-list="$c/cppcheck.supp" --error-exitcode=1 || status=1
 defines=${PAS2BCC_C_DEFINES:-"
 SPLICE
 ENGLISH
 ENGLISH -DSPLICE
 ENGLISH -DHD -DSPLICE"}
 printf '%s\n' "$defines" | while IFS= read -r define; do
-    # shellcheck disable=SC2086
-    printf '%s\n' $units | xargs -n 1 -P 4 gcc -fsyntax-only -std=c99 -Wall -Wextra -Wdeclaration-after-statement -Werror \
+    set -f
+    # shellcheck disable=SC2086 # multi-flag define sets (e.g. "ENGLISH -DSPLICE") intentionally split
+    find "$@" -name '*.c' -print0 | xargs -0 -r -n 1 -P 4 gcc -fsyntax-only -std=c99 -Wall -Wextra -Wdeclaration-after-statement -Werror \
         -Wno-unused-parameter -Wno-unknown-pragmas -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast \
         ${define:+-D$define} -I "$c" -I "$c/include" || exit 1
+    set +f
 done || status=1
 exit $status

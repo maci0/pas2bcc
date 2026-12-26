@@ -26,8 +26,10 @@ MAP_UNIT = re.compile(r"^ ([0-9A-F]{4}):([0-9A-F]{4})\s+([0-9A-F]+)H\s+(\S+)\s+C
 STRING_LOAD = re.compile(rb"\xbf(..)\x0e\x57", re.S)  # mov di,offset; push cs; push di
 SINGLE_LOAD = re.compile(rb"(?:\x2e|\xcd\x3c.)[\xd8-\xdf][\x06\x0e\x16\x1e\x26\x2e\x36\x3e](..)", re.S)  # fxxx dword cs:[offset]
 FAR_CALL, NEAR_CALL = 0x9A, 0xE8
-OFFSET, FAR_POINTER = 1, 3  # location types of an OMF fixup
+OFFSET, LOCATION_SEGMENT, FAR_POINTER = 1, 2, 3  # location types of an OMF fixup
+POINTER_PAIR = 8  # bytes after an offset fixup in which its selector fixup belongs to the same pointer
 SHORTEST_MOVED = 6  # bytes a routine needs to be looked for outside its unit
+_C_ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", '"': '"', "'": "'"}
 
 
 class Span(NamedTuple):
@@ -38,7 +40,14 @@ class Span(NamedTuple):
 
 def value_of(spelled: str) -> bytes:
     """The bytes of a Pascal string constant, from the C strings in CODE_TEXT(...)."""
-    text = re.sub(r"\\([0-7]{1,3}|.)", lambda e: chr(int(e[1], 8)) if e[1][0].isdigit() else e[1], "".join(STRING.findall(spelled)))
+    def unescape(m: re.Match[str]) -> str:
+        tok = m[1]
+        if tok[0] in "01234567":
+            return chr(int(tok, 8) & 0xFF)
+        if tok[0] == "x" and len(tok) > 1:
+            return chr(int(tok[1:], 16) & 0xFF)
+        return _C_ESCAPES.get(tok, tok)
+    text = re.sub(r"\\([0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)", unescape, "".join(STRING.findall(spelled)))
     return bytes([len(text)]) + text.encode("latin-1")
 
 
@@ -138,20 +147,27 @@ def compare(exe: Path, map_file: Path, objects: dict[str, tuple[Path, bytes]]) -
             stored = logical_segment_bytes(image, unit.segment)
             segments[unit.segment] = by_value(stored, stored).ljust(max(u.end for u in units.values() if u.segment == unit.segment), b"\0")
     result: dict[str, list[tuple[str, Span | None]]] = {}
+    claimed: list[Span] = []
     for name, (obj, constants) in objects.items():
-        home = units[name]
+        home = units.get(name.upper())
         routines = []
         for routine, (code, relocated, _) in sorted(read_omf(obj).items(), key=lambda kv: kv[1][2]):
             routines.append((routine, mask(mask_far_calls(by_value(code, constants)), relocated), relocated))
+        if home is None:
+            result[name] = [(routine, None) for routine, _, _ in routines]
+            continue
         candidates = [(i, q, q + len(want)) for i, (_, want, relocated) in enumerate(routines)
                       for q in places(want, relocated, segments[home.segment], home.start, home.end)]
         found = {i: Span(home.segment, *span) for i, span in in_order(candidates).items()}
+        claimed.extend(found.values())
         for i, (_, want, relocated) in enumerate(routines):
             if i not in found and len(want) >= SHORTEST_MOVED:  # out of order, or in a unit the HD source split off
                 span = next((Span(u.segment, q, q + len(want)) for u in [home, *units.values()]
                              for q in places(want, relocated, segments[u.segment], u.start, u.end)
-                             if all(u.segment != t.segment or q >= t.end or q + len(want) <= t.start for t in found.values())), None)
-                found |= {i: span} if span else {}
+                             if all(u.segment != t.segment or q >= t.end or q + len(want) <= t.start for t in claimed)), None)
+                if span:
+                    found[i] = span
+                    claimed.append(span)
         result[name] = [(routine, found.get(i)) for i, (routine, _, _) in enumerate(routines)]
     return result
 
@@ -160,7 +176,7 @@ def conflicting(targets: Iterable[tuple[int, int, int]], own: tuple[int, int, in
     """True if `targets` has multiple addresses or disagrees with `size` bytes at `own` (zero-padded at segment end)."""
     def code_at(target: tuple[int, int, int]) -> bytes | None:
         kind, segment, offset = target
-        return raw[segment][offset:offset + size].ljust(size, b"\0") if kind == 0 else None
+        return raw.get(segment, b"")[offset:offset + size].ljust(size, b"\0") if kind == 0 else None
 
     several = set(targets)
     return len(several) > 1 or own is not None and any(code_at(target) != code_at(own) for target in several)
@@ -171,16 +187,24 @@ def name_conflicts(exe: Path, objects: dict[str, tuple[Path, bytes]], found: dic
     image = load_ne_image(exe)
     raw: dict[int, bytes] = {}
     pointers: dict[tuple[int, int], tuple[int, int, int]] = {}  # (segment, place of a far pointer) -> what it names
+    selectors: dict[tuple[int, int], int] = {}
     for segment in image.segment_records:
         if not segment.on_disk:
             continue
-        code = raw[segment.index] = image.seg_bytes(segment.index - 1)
-        for at, fixup in read_segment_fixups(image.data, segment, code).items():
+        code = raw[segment.index] = logical_segment_bytes(image, segment.index - 1)
+        start_rel = segment.file_offset + segment.length
+        limit = min(
+            (s.file_offset for s in image.segment_records if s.on_disk and s.file_offset >= start_rel),
+            default=len(image.data),
+        )
+        for at, fixup in read_segment_fixups(image.data, segment, code, limit=limit).items():
             kind = fixup.flags & TARGET_MASK
             if fixup.source == 3:
                 pointers[segment.index, at] = kind, fixup.target1, fixup.target2
-            elif fixup.source == 2 and at >= 2:  # a selector alone: the offset is in the code
-                pointers[segment.index, at - 2] = kind, fixup.target1, int.from_bytes(code[at - 2:at], "little")
+            elif fixup.source == 2:
+                selectors[segment.index, at] = fixup.target1
+                if at >= 2:  # a selector alone: the offset is in the code
+                    pointers[segment.index, at - 2] = kind, fixup.target1, int.from_bytes(code[at - 2:at], "little")
     used: dict[str, dict[tuple[int, int, int], set[str]]] = defaultdict(lambda: defaultdict(set))
     defined: dict[str, tuple[int, int, int]] = {}
     sizes: dict[str, int] = {}
@@ -193,14 +217,19 @@ def name_conflicts(exe: Path, objects: dict[str, tuple[Path, bytes]], found: dic
             segment, code = span.segment + 1, routines[name][0]
             defined[name] = 0, segment, span.start
             sizes[name] = len(code)
+            seg_raw = raw.get(segment, b"")
             for at, callee, location, relative in sites.get(name, ()):
                 if callee.startswith(SEGMENT_TARGET):  # a routine of this object, or a jump table
                     callee = starts.get(int.from_bytes(code[at:at + 2], "little") + int(callee.partition("+")[2] or 0), "")
                     if location != FAR_POINTER or not callee:
                         continue
                 place = span.start + at
-                word = int.from_bytes(raw[segment][place:place + 2], "little")
-                if location == FAR_POINTER and at and code[at - 1] == FAR_CALL and (segment, place) in pointers:
+                word = int.from_bytes(seg_raw[place:place + 2], "little")
+                pair = next((q for q, c, loc, _ in sites.get(name, ()) if c == callee and loc == LOCATION_SEGMENT
+                             and at < q <= at + POINTER_PAIR), None)
+                if location == OFFSET and pair is not None and (segment, span.start + pair) in selectors:
+                    target = 0, selectors[segment, span.start + pair], word
+                elif location == FAR_POINTER and at and code[at - 1] == FAR_CALL and (segment, place) in pointers:
                     target = pointers[segment, place]
                 elif location == OFFSET and not relative and at and code[at - 1] == NEAR_CALL:
                     target = 0, segment, (place + 2 + word) & 0xFFFF

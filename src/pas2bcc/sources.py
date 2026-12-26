@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from pas2bcc.config import find_root
+from pas2bcc.config import find_root, load_config
 
 ROOT = find_root()
 C_ROOT = (ROOT / "src" / "c") if ROOT is not None else Path("src/c")
@@ -24,7 +24,10 @@ def unit_of(source: Path) -> str:
 
 def c_sources(c_root: Path | None = None) -> dict[str, Path]:
     """Pascal unit -> C file, in unit order."""
-    root = C_ROOT if c_root is None else c_root
+    if c_root is None:
+        root = C_ROOT if ROOT is not None or C_ROOT != Path("src/c") else load_config().c_root
+    else:
+        root = c_root
     found: dict[str, Path] = {}
     for source in sorted(root.glob("*/*.c")):
         unit = unit_of(source)

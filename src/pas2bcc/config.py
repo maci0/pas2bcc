@@ -31,7 +31,7 @@ def find_root(start: Path | None = None) -> Path | None:
     env = os.environ.get("PAS2BCC_ROOT")
     if env:
         return Path(env).resolve()
-    candidates = [start] if start is not None else [Path.cwd(), Path(__file__).resolve()]
+    candidates = [start.resolve()] if start is not None else [Path.cwd().resolve(), Path(__file__).resolve()]
     for base in candidates:
         for parent in (base, *base.parents):
             if any((parent / marker).is_file() for marker in ROOT_MARKERS):
@@ -105,27 +105,39 @@ def _as_path(raw: dict[str, object], key: str, default: Path, root: Path | None)
 
 
 def _as_targets(raw: object) -> dict[str, tuple[str, str]]:
-    if not isinstance(raw, dict):
+    if raw is None:
         return dict(DEFAULT_TARGETS)
+    if not isinstance(raw, dict):
+        raise ValueError(f"targets must be a mapping, got {type(raw).__name__}")
     out: dict[str, tuple[str, str]] = {}
     for name, spec in raw.items():
-        if isinstance(spec, dict):
+        if isinstance(spec, dict) and "status_key" in spec and "exe" in spec:
             out[str(name)] = (str(spec["status_key"]), str(spec["exe"]))
         elif isinstance(spec, (list, tuple)) and len(spec) == 2:
             out[str(name)] = (str(spec[0]), str(spec[1]))
+        else:
+            raise ValueError(f"invalid target spec for {name!r}: {spec!r}")
     return out
 
 
 def _as_editions(raw: object) -> dict[str, tuple[str, str, tuple[str, ...]]]:
-    if not isinstance(raw, dict):
+    if raw is None:
         return dict(DEFAULT_EDITIONS)
+    if not isinstance(raw, dict):
+        raise ValueError(f"editions must be a mapping, got {type(raw).__name__}")
     out: dict[str, tuple[str, str, tuple[str, ...]]] = {}
     for name, spec in raw.items():
-        if isinstance(spec, dict):
-            defines = tuple(str(d) for d in spec.get("defines", ()))
-            out[str(name)] = (str(spec["exe"]), str(spec["map_file"]), defines)
+        if isinstance(spec, dict) and "exe" in spec and "map_file" in spec:
+            defs = spec.get("defines", ())
+            if not isinstance(defs, (list, tuple)):
+                raise ValueError(f"edition {name!r} defines must be a list, got {type(defs).__name__}")
+            out[str(name)] = (str(spec["exe"]), str(spec["map_file"]), tuple(str(d) for d in defs))
         elif isinstance(spec, (list, tuple)) and len(spec) == 3:
+            if not isinstance(spec[2], (list, tuple)):
+                raise ValueError(f"edition {name!r} defines must be a list, got {type(spec[2]).__name__}")
             out[str(name)] = (str(spec[0]), str(spec[1]), tuple(str(d) for d in spec[2]))
+        else:
+            raise ValueError(f"invalid edition spec for {name!r}: {spec!r}")
     return out
 
 
@@ -176,9 +188,9 @@ def load_config(root: Path | None = None) -> ProjectConfig:
         else DEFAULT_BORLAND_FLAGS
     )
 
-    borland_image = os.environ.get("PAS2BCC_BORLAND_IMAGE", str(raw.get("borland_image", DEFAULT_BORLAND_IMAGE)))
-    watcom_image = os.environ.get("PAS2BCC_WATCOM_IMAGE", str(raw.get("watcom_image", DEFAULT_WATCOM_IMAGE)))
-    delphi_image = os.environ.get("PAS2BCC_DELPHI_IMAGE", str(raw.get("delphi_image", DEFAULT_DELPHI_IMAGE)))
+    borland_image = os.environ.get("PAS2BCC_BORLAND_IMAGE") or str(raw.get("borland_image", DEFAULT_BORLAND_IMAGE))
+    watcom_image = os.environ.get("PAS2BCC_WATCOM_IMAGE") or str(raw.get("watcom_image", DEFAULT_WATCOM_IMAGE))
+    delphi_image = os.environ.get("PAS2BCC_DELPHI_IMAGE") or str(raw.get("delphi_image", DEFAULT_DELPHI_IMAGE))
     comp_raw = raw.get("compilers", 8)
     if isinstance(comp_raw, bool) or not isinstance(comp_raw, (int, str)):
         raise ValueError(f"invalid compilers value: {comp_raw!r}")

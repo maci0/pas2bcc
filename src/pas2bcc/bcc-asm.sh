@@ -3,6 +3,14 @@
 # Compiles with -S and copies SRC.ASM and the compiler's output back to /work as <stem>.asm and <stem>.log.
 set -eu
 src=$1; shift
+for arg in "$@"; do
+    case "$arg" in
+        *[!A-Za-z0-9_./:+=-]*)
+            echo "bcc-asm.sh: unsafe flag rejected: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
 sandbox=$(mktemp -d /tmp/bccasm.XXXXXX)
 trap 'rm -rf "$sandbox"' EXIT
 bcc_root="${BCC_ROOT:-/opt/bcc3.1dm}"

@@ -26,12 +26,14 @@ def fields(blank: str, k: int, end: int, odd_types: frozenset[str] = BYTES) -> t
     out: list[tuple[str, list[tuple[str, str, bool]]]] = []
     while True:
         start = k + len(blank[k:end]) - len(blank[k:end].lstrip())
-        if not (m := DECLARATION.match(blank, start, end)) or m[0].split()[0] in STATEMENTS:
+        if start >= end or blank[start] == "#" or not (m := DECLARATION.match(blank, start, end)) or m[0].split()[0] in STATEMENTS:
             return out, k
         depth, stop = 0, start
         while stop < end and (depth or blank[stop] != ";"):
             depth += (blank[stop] in "{[(") - (blank[stop] in "}])")
             stop += 1
+        if stop >= end:
+            return out, k
         text = " ".join(blank[start:stop].split())
         if re.search(r"[=(]", re.sub(r"\{.*\}|\[[^\]]*\]", "", text)):
             return out, k
@@ -124,13 +126,15 @@ def spell_locals(text: str) -> str:
         end = closing(code, body.end() - 1)
         variables, stop = fields(code, body.end(), end, odd_types)
         names = {name for _, items in variables for _, name, _ in items}
-        if not variables or re.search(r"\bL;", code[body.end():end]) or inner_variables(code, stop, end):
+        if not variables or re.search(r"\bL\b", code[m.end():end]) or inner_variables(code, stop, end):
             continue
         for w in WORD.finditer(code, at, body.end()):
             spelled(w[0], set())
         at = end
         edits[body.end()] = stop, f" {frame(variables)}" + "\n" * blank.count("\n", body.end(), stop)
         for w in WORD.finditer(code, stop, end):
+            if re.search(r"(?:\.|->|\bgoto)\s+$", code[stop:w.start()]) or re.match(r"\s*:(?!:)", code[w.end():end]):
+                continue
             if (new := spelled(w[0], names)) != w[0]:
                 edits[w.start()] = w.end(), new
     for w in WORD.finditer(code, at):

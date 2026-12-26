@@ -42,19 +42,33 @@ OPERATORS: dict[type[ast.operator], Callable[[int, int], int]] = {ast.Add: opera
                                                                 ast.Div: operator.floordiv, ast.BitOr: operator.or_, ast.LShift: operator.lshift}
 
 
-def constant(label: str, macros: dict[str, str]) -> int:
+def constant(label: str, macros: dict[str, str], _seen: frozenset[str] = frozenset()) -> int:
     """The value of a `case` label: numbers, characters, macros of those, and sums and products."""
     def value(node: ast.expr) -> int:
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, str)):
-            return node.value if isinstance(node.value, int) else ord(node.value)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool):
+                raise ValueError(f"case {label}: not a constant")
+            if isinstance(node.value, int):
+                return node.value
+            if isinstance(node.value, str) and len(node.value) == 1:
+                return ord(node.value)
+            raise ValueError(f"case {label}: not a constant")
         if isinstance(node, ast.Name) and node.id in macros:
-            return constant(macros[node.id], macros)
+            if node.id in _seen:
+                raise ValueError(f"case {label}: recursive macro {node.id}")
+            return constant(macros[node.id], macros, _seen | {node.id})
         if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
-            return OPERATORS[type(node.op)](value(node.left), value(node.right))
+            lhs, rhs = value(node.left), value(node.right)
+            if isinstance(node.op, ast.Div) and rhs == 0:
+                raise ValueError(f"case {label}: division by zero")
+            return OPERATORS[type(node.op)](lhs, rhs)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return -value(node.operand)
         raise ValueError(f"case {label}: not a constant")
-    return value(ast.parse(re.sub(r"(\b(?:0x[0-9A-Fa-f]+|\d+))[uUlL]+\b", r"\1", masked_comments(label)).strip(), mode="eval").body)
+    cleaned = re.sub(r"(\b(?:0x[0-9A-Fa-f]+|\d+))[uUlL]+\b", r"\1", masked_comments(label)).strip()
+    if re.search(r'(?<!\')"', cleaned):
+        raise ValueError(f"case {label}: not a constant")
+    return value(ast.parse(cleaned, mode="eval").body)
 
 
 def masked_comments(text: str) -> str:
@@ -76,7 +90,8 @@ def outer(blank: str) -> str:
         return blank
     depth, out = 0, []
     for ch in blank:
-        depth -= ch in ")]}"
+        if ch in ")]}" and depth > 0:
+            depth -= 1
         out.append(ch if not depth or ch == "\n" else " ")
         depth += ch in "([{"
     return "".join(out)
@@ -259,7 +274,7 @@ class Types:
                 if macro[2] is not None:
                     values, end = self.arguments(macro[2], e, end)
                     text = _WORD_RE.sub(lambda m: values.get(m[0], m[0]), text)
-                return self.of(text + e[end:], macro[0] if bname in text.split() else at)
+                return self.of(text + e[end:], macro[0] if re.search(rf"\b{re.escape(bname)}\b", text) else at)
             else:
                 place = self.place(at)
                 ridx = bisect_right(self._routine_starts, place - 1) - 1
@@ -282,12 +297,13 @@ class Types:
         """An expression at an offset with its macros replaced."""
         if not self.macros_by_name or depth > 12:
             return expression
+        blank = masked(expression)
         out: list[str] = []
         pos = last = 0
-        while m := _IDENT_RE.search(expression, pos):
+        while m := _IDENT_RE.search(blank, pos):
             name = m[0]
             macro = self._macro_at(name, at)
-            if macro is None or macro[2] is not None and expression[m.end():m.end() + 1] != "(":
+            if macro is None or macro[2] is not None and blank[m.end():m.end() + 1] != "(":
                 pos = m.end()
                 continue
             out.append(expression[last:m.start()])
@@ -306,9 +322,11 @@ class Types:
     @staticmethod
     def arguments(names: list[str], expression: str, start: int) -> tuple[dict[str, str], int]:
         """The arguments of the macro call whose bracket opens at start, by name, and the offset after it."""
-        close = closing(expression, start)
+        blank = masked(expression)
+        close = closing(blank, start)
         inside = expression[start + 1:close]
-        cuts = [k for k, ch in enumerate(outer(inside)) if ch == ","]
+        inside_blank = blank[start + 1:close]
+        cuts = [k for k, ch in enumerate(outer(inside_blank)) if ch == ","]
         return dict(zip(names, (inside[a:b].strip() for a, b in zip([0, *(k + 1 for k in cuts)], [*cuts, len(inside)])))), close + 1
 
     def place(self, at: int) -> int:
@@ -373,18 +391,75 @@ def edition(text: str, defines: tuple[str, ...]) -> str:
         directive = re.match(r"#\s*(ifdef|ifndef|if|else|endif)\b\s*(\w*)", line)
         about = False
         if directive and directive[1].startswith("if"):
-            terms = [("!" * (directive[1] == "ifndef"), directive[2])] if directive[2] != "defined" else DEFINED.findall(line)
+            terms = [("!" * (directive[1] == "ifndef"), directive[2])] if directive[1] != "if" else DEFINED.findall(line)
             holds = [(name in defines) != bool(no) for no, name in terms if name in EDITIONS]
-            about = (directive[1] != "if" or ALL_DEFINED.fullmatch(line) is not None) and (not all(holds) or len(holds) == len(terms))
+            about = (directive[1] != "if" or ALL_DEFINED.fullmatch(line) is not None) and bool(terms) and (not all(holds) or len(holds) == len(terms))
             nest.append(all(holds) if about else None)
         elif directive and directive[1] == "else":
-            about = nest[-1] is not None
-            nest[-1] = not nest[-1] if about else None
+            about = bool(nest) and nest[-1] is not None
+            if nest:
+                nest[-1] = not nest[-1] if about else None
         elif directive:
-            about = nest.pop() is not None
+            about = bool(nest) and nest.pop() is not None
         if about or False in nest:
             lines[i] = ""
     return "\n".join(lines)
+
+
+def _has_arm_break(body: str) -> bool:
+    """Whether `body` contains a `break;` not nested inside a `for`/`while`/`do`/`switch` statement."""
+    pos, n = 0, len(body)
+    token = re.compile(r"\b(?:for|while|do|switch|break)\b")
+    while m := token.search(body, pos):
+        kw = m[0]
+        if kw == "break":
+            if re.match(r"\s*;", body[m.end():]):
+                return True
+            pos = m.end()
+            continue
+        p = m.end()
+        if kw in ("for", "while", "switch"):
+            lp = re.match(r"[\s\\]*\(", body[p:])
+            if lp is None:
+                pos = p
+                continue
+            p = closing(body, p + lp.end() - 1) + 1
+        while p < n and body[p] in " \t\n\\":
+            p += 1
+        if p < n and body[p] == "{":
+            p = closing(body, p) + 1
+            if kw == "do":
+                semi = body.find(";", p)
+                p = semi + 1 if semi >= 0 else n
+        else:
+            semi = body.find(";", p)
+            p = semi + 1 if semi >= 0 else n
+        pos = p
+    return False
+
+
+def _unconditional_break(body: str) -> re.Match[str] | None:
+    """Match a trailing unconditional `break;` in `body`, rejecting `if (...) break;` / `else break;`."""
+    m = re.search(r"\b(break;[\s\\]*)$", body)
+    if m is None:
+        return None
+    before = body[:m.start(1)].rstrip(" \t\n\\")
+    if not before or before[-1] in ";{}":
+        return m
+    if re.search(r"\b(?:else|do)\s*$", before):
+        return None
+    if before[-1] == ")":
+        depth = 0
+        k = len(before) - 1
+        while k >= 0:
+            depth += (before[k] == ")") - (before[k] == "(")
+            if depth == 0:
+                break
+            k -= 1
+        if k >= 0 and re.search(r"\b(?:if|while|for)\s*$", before[:k]):
+            return None
+        return m
+    return None
 
 
 def arms(blank: str, text: str) -> list[tuple[list[str] | None, str]] | None:
@@ -403,24 +478,26 @@ def arms(blank: str, text: str) -> list[tuple[list[str] | None, str]] | None:
         following = re.compile(r"[;{}:\\\n][\s\\]*(?:case\b|default[\s\\]*:)").search(seen, max(at - 1, 0))
         end = following.start() + 1 if following else len(text)
         body = blank[at:end]
-        leave = re.search(r"\bbreak;[\s\\]*$", body)
+        leave = _unconditional_break(body)
         last = re.search(r"(?:^|[;{}])[\s\\]*(?:return\b[^;]*|goto\s+\w+);[\s\\]*$", body)
-        inner = re.sub(r"\b(?:for|while|do|switch)\b.*", "", body[:leave.start()] if leave else body, flags=re.S)
+        prefix = body[:leave.start(1)] if leave else body
         if not labels and not default or labels and default or found and found[-1][0] is None or not (leave or last or not following) \
-                or re.search(r"\bbreak;", inner) or re.search(r"\bcontinue;", body):
+                or _has_arm_break(prefix) or re.search(r"\bcontinue;", body):
             return None
-        found.append((None if default else labels, text[at:at + leave.start()] if leave else text[at:end]))
+        found.append((None if default else labels, text[at:at + leave.start(1)] if leave else text[at:end]))
         at = end
     return found
 
 
 def compared(label: str, register: str, signed: bool) -> str:
     """The test of a selector in a register against a label."""
+    def wrap(x: str) -> str:
+        return f"({x})" if re.search(r"[|^&?,]", outer(masked(x))) else x
     first, dots, last = label.partition(" ... ")
     if not dots:
-        return f"{register} == {label}"
+        return f"{register} == {wrap(label)}"
     value = f"({'int' if register == '_AX' else 'int8_t'}){register}" if signed else register
-    return f"{value} >= {first} && {value} <= {last}"
+    return f"{value} >= {wrap(first)} && {value} <= {wrap(last)}"
 
 
 def spell_cases(text: str) -> str:

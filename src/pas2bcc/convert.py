@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         before = max((a & 0xFFFF for a in starts if a < address and a >> 16 == seg), default=0)
         region = segments[seg][before:at]
         def find(text: str) -> int | None:
-            k = region.rfind(bytes([len(text)]) + text.encode("latin-1")) if text else -1
+            k = region.rfind(bytes([len(text)]) + text.encode("latin-1")) if text and len(text) <= 255 else -1
             return before + k if k >= 0 else None
         return find
 
@@ -138,24 +138,42 @@ def main(argv: list[str] | None = None) -> int:
         if (addr in done) != args.converted or args.units and unit not in [u.lower() for u in args.units]:
             continue
         out = shared[unit]
+        snap = (dict(out.externs), dict(out.structs), dict(out.struct_names), len(out.types), set(out.variants))
         try:
             first = Translator(program, unit, r, out, is_far, literal=literals(addr))
             first.translate()
             variants = []
             alike, single = choice_vectors(first.points)
             for vectors in (alike, single):
-                spelled = [(c, Translator(program, unit, r, out, is_far, c, literals(addr)).translate(), out) for c in vectors]
+                spelled = []
+                for c in vectors:
+                    vout = Output(
+                        externs=dict(snap[0]),
+                        structs=dict(snap[1]),
+                        struct_names=dict(snap[2]),
+                        types=list(out.types[:snap[3]]),
+                        variants=set(snap[4]),
+                    )
+                    try:
+                        spelled.append((c, Translator(program, unit, r, vout, is_far, c, literals(addr)).translate(), vout))
+                    except Unsupported:
+                        continue
                 seen = {text for _, text, _ in variants}
                 for spelling in spelled:
                     if spelling[1] not in seen:
                         seen.add(spelling[1])
                         variants.append(spelling)
+            if not variants:
+                raise Unsupported("all choice variants unsupported")
         except Unsupported as e:
+            out.externs, out.structs, out.struct_names = snap[0], snap[1], snap[2]
+            del out.types[snap[3]:]
+            out.variants = snap[4]
             blocked[str(e)] += 1
             continue
         ref = reference(addr)
         del variants[max(1, MAX_CODE // max(1, len(ref))):]
-        frame = f"/* FRAME {ref[1] | ref[2] << 8} */\n" if ref and ref[0] == ENTER else ""
+        frame = f"/* FRAME {ref[1] | ref[2] << 8} */\n" if len(ref) >= 3 and ref[0] == ENTER else ""
         by_unit[unit].append((len(by_unit[unit]), r, variants, frame))
     batches = []
     for unit, items in sorted(by_unit.items()):  # one object holds under 64K of code
@@ -163,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         for item in items:
             code = len(reference(item[1].address)) * len(item[2])
             if size + code > BATCH_CODE:
-                batches.append((unit, f"{unit.upper()[:6]}{len(batches):02d}", []))
+                batches.append((unit, f"{unit.upper()[:5]}{len(batches):03d}", []))
                 size = 0
             batches[-1][2].append(item)
             size += code
@@ -202,12 +220,15 @@ def main(argv: list[str] | None = None) -> int:
                     refusals[n, stem] = next(x.strip() for x in str(e).splitlines() if re.search(rf"\b{n}\b", x))
 
     built = []
+    retry_idx = 0
     with ThreadPoolExecutor(COMPILERS) as pool:
         while batches:
             retry = []
             for (unit, stem, items), objects in zip(batches, pool.map(build, batches), strict=True):
                 if isinstance(objects, str) and len(items) > 1:  # find the routines Borland rejects: each alone
-                    retry += [(unit, f"{stem[-2:]}R{k:03d}", [item]) for k, item in enumerate(items)]
+                    for item in items:
+                        retry.append((unit, f"R{retry_idx:05d}", [item]))
+                        retry_idx += 1
                 else:
                     built.append((unit, stem, items, objects))
             batches = retry
@@ -233,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
                         shown, closest = (text, code), likeness
                 # Delphi's only return ends the code; the next routine's jump table or constants may follow it
                 head = want[:len(code)]
-                if len(code) <= len(want) and mask(mask_far_calls(head), relocated) == mask(mask_far_calls(code), relocated):
+                if code and len(code) <= len(want) and mask(mask_far_calls(head), relocated) == mask(mask_far_calls(code), relocated):
                     verdict, shown = "EXACT", (text, code)
                     break
             if shown is None:
@@ -245,9 +266,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"      {refusals.get((f'CV{k}_0', stem), '')}")
             if (r.header.name in args.show or args.show == ["all"]) and shown is not None:
                 print(shown[0])
-                for a, b in zip(listing(want) + [""] * 80, listing(shown[1]) + [""] * 80):
-                    if a or b:
-                        print(f"      {a:44} | {b}")
+                for a, b in itertools.zip_longest(listing(want), listing(shown[1]), fillvalue=""):
+                    print(f"      {a:44} | {b}")
     print("blocked:")
     for reason, n in blocked.most_common(25):
         print(f"  {n:4} {reason}")

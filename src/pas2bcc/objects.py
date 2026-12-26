@@ -33,7 +33,7 @@ def spell_objects(text: str) -> str:
         if method:
             k = closing(blank, blank.index("(", m.start())) + 1
             k += len(blank[k:]) - len(blank[k:].lstrip(" \n\\"))
-        if blank[k] != "(":
+        if blank[k:k + 1] != "(":
             continue
         end, at = closing(blank, k), k + 1
         for i, x in enumerate(outer(blank[at:end]).split(",")):
@@ -55,6 +55,8 @@ def near(argument: str, at: int, types: Types) -> bool:
 def passed(argument: str, at: int, types: Types, whole: bool) -> bool:
     """Whether an argument is a variable of another type than its parameter: an object for a pointer, or the reverse."""
     name = types.expanded(joined(argument), at).strip()
+    while name.startswith("(") and closing(masked(name), 0) == len(name) - 1:
+        name = name[1:-1].strip()
     if not re.match(r"[A-Za-z_(*]", name) or re.match(r"(?:const )?\w+ [\w*]", name) or re.match(r"\(\w[\w ]*\**\)\s*[\w&*(]", name) \
             or re.search(r" \S+ ", outer(name)) or is_constant(name, types.values) or re.search(r"\w\(", outer(name)):
         return False

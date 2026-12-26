@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="pas2bcc: byte-identical Pascal to Borland C++ 3.1 and 16-bit OMF lowering pipeline" width="880">
+  <img src="https://raw.githubusercontent.com/maci0/pas2bcc/main/docs/assets/logo.svg" alt="pas2bcc: byte-identical Pascal to Borland C++ 3.1 and 16-bit OMF lowering pipeline" width="880">
 </p>
 
 <p align="center">
@@ -13,25 +13,25 @@
 ### 1. Build & Verify (`pas2bcc-build`)
 
 <p align="center">
-  <img src="docs/assets/diagram-build.svg" alt="Build and verification pipeline for pas2bcc-build" width="880">
+  <img src="https://raw.githubusercontent.com/maci0/pas2bcc/main/docs/assets/diagram-build.svg" alt="Build and verification pipeline for pas2bcc-build" width="880">
 </p>
 
 ### 2. Pascal -> C89 Conversion (`pas2bcc-convert`)
 
 <p align="center">
-  <img src="docs/assets/diagram-convert.svg" alt="Automatic Pascal to C89 conversion and variant search pipeline" width="880">
+  <img src="https://raw.githubusercontent.com/maci0/pas2bcc/main/docs/assets/diagram-convert.svg" alt="Automatic Pascal to C89 conversion and variant search pipeline" width="880">
 </p>
 
 ### 3. C Lowering Pass Order (`c_build.compile_unit`)
 
 <p align="center">
-  <img src="docs/assets/diagram-lowering.svg" alt="Fixed 13-step C lowering pass order before Borland C++ 3.1" width="880">
+  <img src="https://raw.githubusercontent.com/maci0/pas2bcc/main/docs/assets/diagram-lowering.svg" alt="Fixed 13-step C lowering pass order before Borland C++ 3.1" width="880">
 </p>
 
 ### 4. NE Executable Integration Modes
 
 <p align="center">
-  <img src="docs/assets/diagram-integration.svg" alt="NE executable integration decision tree: direct link, filler link, or raw splice" width="880">
+  <img src="https://raw.githubusercontent.com/maci0/pas2bcc/main/docs/assets/diagram-integration.svg" alt="NE executable integration decision tree: direct link, filler link, or raw splice" width="880">
 </p>
 
 ## Install & Checks
@@ -39,6 +39,8 @@
 ```sh
 pip install -e ".[dev]"
 ruff check .
+shellcheck src/pas2bcc/*.sh
+ty check src/pas2bcc
 pytest
 ```
 
