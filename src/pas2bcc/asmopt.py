@@ -145,10 +145,10 @@ def _must_parse(line: str) -> Instr:
 def _parse_all(lines: Iterable[str]) -> list[Instr] | None:
     out: list[Instr] = []
     for line in lines:
-        q = parse(line)
+        q = parsed(line)
         if q is None:
             return None
-        out.append(q)
+        out.append((q[0], [*q[1]]))
     return out
 
 
@@ -3304,8 +3304,10 @@ def part_value(lines: list[str]) -> list[str]:
                 and parse(out[use]) == ("cmp", ["ax", "si"]) and not any("bx" in regs_in(y) for y in out[i:use] if parse(y)):
             out[i], out[use] = "\tmov\tbx,ax", "\tcmp\tax,bx"
     for i, x in enumerate(out):  # a byte: BL
+        if not x.endswith(",`\x10"):
+            continue
         at = max((k for k in range(i) if out[k] == "\tmov\tsi,ax"), default=0)
-        if x.endswith(",`\x10") and at > 1 and out[at - 1] in ("\txor\tah,ah", "\tmov\tah,0") and out[at - 2].startswith("\tmov\tal,") \
+        if at > 1 and out[at - 1] in ("\txor\tah,ah", "\tmov\tah,0") and out[at - 2].startswith("\tmov\tal,") \
                 and not any(re.search(r"\bb[xlh]\b", y) for y in out[at + 1:i]):
             out[at - 2:at + 1], out[i] = [out[at - 2].replace("al,", "bl,", 1), "", ""], x[:-2] + "bl"
     return [x for x in out if x]
@@ -4267,6 +4269,8 @@ def enclosing_frame_kept(lines: list[str]) -> list[str]:
     out: list[str] = []
     held: list[str] = []
     first = "\tmov\tdi,word ptr [bp+4]"
+    if first not in lines:
+        return lines
     i = 0
     while i < len(lines):
         chain = []
@@ -4284,7 +4288,7 @@ def enclosing_frame_kept(lines: list[str]) -> list[str]:
             before = next((r for x in reversed(out) if (r := parse(x)) and r[1] and r[1][0] == "di"), None)
             if before == ("mov", ["di", "word ptr [bp+4]"]):
                 out.append(first)
-        if (m := LABEL.match(lines[i])) and not any(re.search(re.escape(m.group(1)) + r"(?![\w@$])", x) for x in lines[:i] + lines[i + 1:]):
+        if held and (m := LABEL.match(lines[i])) and not any(re.search(re.escape(m.group(1)) + r"(?![\w@$])", x) for x in lines[:i] + lines[i + 1:]):
             out.append(lines[i])  # no jump comes here
             i += 1
             continue
@@ -4730,6 +4734,15 @@ def rotate_loops(body: list[str]) -> list[str]:
                     and sum(bool(re.search(rf"{re.escape(kept.group(1))}(?![\w@])", x)) for x in out) == 2:
                 out[i - 1:i + 2] = [f"\tje\tshort {o}"]
         i += 1
+    def index_refs(seq: list[str]) -> dict[str, list[int]]:
+        by_label: dict[str, list[int]] = {}
+        for k, x in enumerate(seq):
+            q = parsed(x)
+            if q and q[1]:
+                by_label.setdefault(q[1][0].split()[-1], []).append(k)
+        return by_label
+
+    refs_by_label = index_refs(out)
     i = 0
     while i < len(out):
         top = LABEL.match(out[i])
@@ -4737,8 +4750,8 @@ def rotate_loops(body: list[str]) -> list[str]:
             i += 1
             continue
         t = top.group(1)
-        refs = [k for k, x in enumerate(out) if (q := parse(x)) and q[1] and q[1][0].split()[-1] == t]
-        entry = bool(i > 2 and refs[:1] == [i - 2] and (q := parse(out[i - 1])) and q[0] == "jmp")  # `jle T; jmp O; T:`
+        refs = refs_by_label.get(t, [])
+        entry = bool(i > 2 and refs[:1] == [i - 2] and (q := parsed(out[i - 1])) and q[0] == "jmp")  # `jle T; jmp O; T:`
         refs = refs[entry:]
         # refs before the last: a `repeat` that starts the body
         if not refs or refs[0] < i or out[refs[-1]].split()[0] != "jmp" or refs[-1] + 1 >= len(out) \
@@ -4746,15 +4759,15 @@ def rotate_loops(body: list[str]) -> list[str]:
             i += 1
             continue
         j, o = refs[-1], mo.group(1)
-        c = next((k for k in range(j - 1, i, -1) if (q := parse(out[k])) and q[0] == "je"
+        c = next((k for k in range(j - 1, i, -1) if (q := parsed(out[k])) and q[0] == "je"
                   and q[1][0].split()[-1] == o), None)
         step = out[c + 1:j] if c else []
-        cmp = parse(out[c - 1]) if c else None
-        load = parse(out[c - 2]) if c and c - 2 > i else None
+        cmp = parsed(out[c - 1]) if c else None
+        load = parsed(out[c - 2]) if c and c - 2 > i else None
         # the counter: cmp's first operand, or the variable `mov ax, I` loaded for `cmp ax, Limit`
         counter = load[1][1] if cmp and load and load[0] == "mov" and load[1][0] == cmp[1][0] else cmp and cmp[1][0]
         if not (c is not None and cmp and cmp[0] == "cmp" and 1 <= len(step) <= 2 and not any(LABEL.match(x) for x in step)
-                and all((q := parse(x)) and q[0] in ("inc", "add", "dec", "sub") and q[1][0] == counter for x in step)
+                and all((q := parsed(x)) and q[0] in ("inc", "add", "dec", "sub") and q[1][0] == counter for x in step)
                 and not any(LABEL.match(x) for x in out[c - 1:j])):
             i += 1
             continue
@@ -4768,6 +4781,7 @@ def rotate_loops(body: list[str]) -> list[str]:
         if entry:
             out[i - 2] = out[i - 2].replace(t, f"{t}e")
         out = out[:i] + [f"{t}e:"] * entry + [f"\tjmp\tshort {t}", f"{n}:"] + step + [f"{t}:"] + out[i + 1:c] + bottom + out[j + 1:]
+        refs_by_label = index_refs(out)
         i += 1  # an inner loop may start inside this one
     return out
 
@@ -5270,6 +5284,9 @@ def splice_parts(lines: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global UNCROSS_LABELS
+    STATEMENT_LABELS.clear()
+    UNCROSS_LABELS = itertools.count()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("input_asm", type=Path, help="Borland C++ 3.1 -S assembly input")
     parser.add_argument("output_asm", type=Path, help="rewritten assembly output")

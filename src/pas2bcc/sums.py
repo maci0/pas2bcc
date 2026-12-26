@@ -8,30 +8,39 @@ from __future__ import annotations
 import re
 
 from pas2bcc.cases import joined, outer
-from pas2bcc.loops import closing
 from pas2bcc.operands import LEVELS, OPERATOR, Operands, bare
 from pas2bcc.stores import is_constant
 
 # Tables whose Pascal type starts at another index than 0: Delphi, too, puts the difference into the address.
 BASED = {"ClassCategories", "RoadConnectionConversions"}
+_ZERO_CMP = re.compile(r" (?:==|!=|<|>|<=|>=) 0\s*$")
+_CALL_RE = re.compile(r"\s*(\w+)(\(.*\))\s*", re.S)
+_SHORT_CAST_OR_IDX = re.compile(r"\(u?int8_t\)\(|[\w)]\[")
+_TABLE_TAIL = re.compile(r"\w*\)?$")
+_SIGN_OP = re.compile(r" [-+] ")
+_BYTE_PARAM = re.compile(r"\s*(?:const )?u?int8_t \w+\s*$")
+_FUNC_DECL = re.compile(r"^(?:extern |static )?\w+ [\w *]*?(\w+)\(([^()]*)\)\s*[;{]", re.M)
 
 
 class Sums(Operands):
     def __init__(self, text: str) -> None:
         super().__init__(text)
-        self.bytes = {m[1]: {i for i, x in enumerate(m[2].split(",")) if re.match(r"\s*(?:const )?u?int8_t \w+\s*$", x)}
-                      for m in re.finditer(r"^(?:extern |static )?\w+ [\w *]*?(\w+)\(([^()]*)\)\s*[;{]", self.types.code, re.M)}
+        self.bytes = {m[1]: {i for i, x in enumerate(m[2].split(",")) if _BYTE_PARAM.match(x)}
+                      for m in _FUNC_DECL.finditer(self.types.code)}
 
-    def expression(self, start: int, end: int, level: int) -> str:
-        if level == 0 and (sign := re.search(r" (?:==|!=|<|>|<=|>=) 0\s*$", self.blank[start:end])) and self.summed(start, start + sign.start()):
-            head = self.text[start:start + sign.start()]
+    def expression(self, start: int, end: int, level: int, seen: str | None = None) -> str:
+        if level == 0 and (sign := _ZERO_CMP.search(self.blank, start, end)) and self.summed(start, sign.start()):
+            head = self.text[start:sign.start()]
             lead = len(head) - len(head.lstrip(" \n\\\t"))
             self.count.append(joined(self.text[start:end]))
-            return f"{head[:lead]}UNFOLDED({self.expression(start + lead, start + sign.start(), 1)}){self.text[start + sign.start():end]}"
+            return f"{head[:lead]}UNFOLDED({self.expression(start + lead, sign.start(), 1)}){self.text[sign.start():end]}"
         if LEVELS[level:level + 1] != [{"+", "-"}]:
-            return super().expression(start, end, level) if level == len(LEVELS) else self.around(start, end, level)
-        seen = self.sight(start, end)
+            return super().expression(start, end, level, seen) if level == len(LEVELS) else self.around(start, end, level, seen)
+        if seen is None:
+            seen = self.sight(start, end)
         found = [m for m in OPERATOR.finditer(seen) if m[1] in LEVELS[level] and seen[:m.start()].strip(" \n\\\t")]
+        if not found:
+            return self.around(start, end, level + 1, seen)
         bounds = [start, *(start + x for m in found for x in m.span()), end]
         terms = list(zip(bounds[::2], bounds[1::2], strict=True))
         out = self.around(*terms[0], level + 1)
@@ -47,12 +56,13 @@ class Sums(Operands):
     def brackets(self, start: int, end: int) -> str:
         """The brackets of an operand, with the sums in them that Borland would shorten to a byte or fold into an address."""
         out, at = "", start
-        if (call := re.fullmatch(r"\s*(\w+)(\(.*\))\s*", self.blank[start:end], re.S)) and self.bytes.get(call[1]) \
-                and closing(self.blank, start + call.start(2)) == start + call.end(2) - 1:
-            return self.call(start + call.start(2), start + call.end(2) - 1, self.bytes[call[1]], start, end)
-        for m in re.finditer(r"\(u?int8_t\)\(|[\w)]\[", self.blank[start:end]):
-            i = start + m.end() - 1
-            if i < at or (close := closing(self.blank, i)) >= end or not self.shortened(i, close):
+        if (call := _CALL_RE.fullmatch(self.blank, start, end)) and self.bytes.get(call[1]) \
+                and self.close.get(call.start(2)) == call.end(2) - 1:
+            return self.call(call.start(2), call.end(2) - 1, self.bytes[call[1]], start, end)
+        for m in _SHORT_CAST_OR_IDX.finditer(self.blank, start, end):
+            i = m.end() - 1
+            close = self.close.get(i)
+            if i < at or close is None or close >= end or not self.shortened(i, close):
                 continue
             sum_ = self.region(i + 1, close)
             self.count.append(joined(self.text[start:end]))
@@ -80,21 +90,24 @@ class Sums(Operands):
             return False
         if self.blank[i] == "(":
             return True
-        table = re.search(r"\w*\)?$", self.blank[:i])
+        table = _TABLE_TAIL.search(self.blank, 0, i)
         return self.blank[close + 1:close + 2] != "[" and table is not None and table[0] not in {"", *BASED} \
             and not is_constant(joined(self.text[i + 1:close]), self.types.values)
 
     def summed(self, start: int, end: int) -> bool:
         """Whether an expression is a 16-bit sum, whose flags Borland would use instead of a comparison with 0."""
         whole = bare(self.types.expanded(joined(self.text[start:end]), start))
-        return re.search(r" [-+] ", outer(whole)) is not None and self.kind(self.text[start:end], start) in ("int", "uint16_t", "byte")
+        return _SIGN_OP.search(outer(whole)) is not None and self.kind(self.text[start:end], start) in ("int", "uint16_t", "byte")
 
-    def around(self, start: int, end: int, level: int) -> str:
+    def around(self, start: int, end: int, level: int, seen: str | None = None) -> str:
         """The operands of another level."""
         if level == len(LEVELS):
             return self.brackets(start, end)
-        seen = self.sight(start, end)
+        if seen is None:
+            seen = self.sight(start, end)
         found = [m for m in OPERATOR.finditer(seen) if m[1] in LEVELS[level] and seen[:m.start()].strip(" \n\\\t")]
+        if not found:
+            return self.expression(start, end, level + 1, seen)
         out, at = "", start
         for m in found:
             out += self.expression(at, start + m.start(), level + 1) + self.text[start + m.start():start + m.end()]
@@ -110,12 +123,12 @@ class Sums(Operands):
         if is_constant(bare(head), self.types.values):
             return False
         last = self.types.expanded(self.text[slice(*before[-1])], start) if len(before) > 1 else self.types.expanded(head, start)
-        parts = re.split(r" [-+] ", outer(bare(last)))
         whole = bare(last)
+        parts = _SIGN_OP.split(outer(whole))
         tail = whole[len(whole) - len(parts[-1]):]
         fixed = is_constant(joined(self.text[slice(*term)]), self.types.values)
         if len(before) == 1 and len(parts) == 1:
-            return re.search(r" % ", outer(whole)) is not None
+            return " % " in outer(whole)
         return is_constant(tail, self.types.values) or fixed and any(is_constant(joined(self.text[slice(*x)]), self.types.values) for x in before)
 
 

@@ -12,15 +12,25 @@ SCRIPT = Path(asmopt.__file__).resolve()
 
 
 def run(body: str, c_source: str) -> list[str]:
-    """Wrap body in a proc named F, run asmopt.py, return the rewritten body lines."""
+    """Wrap body in a proc named F, run asmopt.main in-process, return the rewritten body lines."""
     with tempfile.TemporaryDirectory(prefix="pas2bcc-asmopt-") as tmp:
         work = Path(tmp)
         (work / "in.asm").write_text("F\tproc\tfar\n" + body.strip("\n") + "\nF\tendp\n")
         (work / "src.c").write_text(c_source)
-        subprocess.run([sys.executable, str(SCRIPT), str(work / "in.asm"), str(work / "out.asm"), str(work / "src.c")],
-                       check=True)
+        assert asmopt.main([str(work / "in.asm"), str(work / "out.asm"), str(work / "src.c")]) == 0
         lines = (work / "out.asm").read_text().splitlines()[1:-1]
     return [line.strip().replace("\t", " ") for line in lines]
+
+
+def test_asmopt_cli_subprocess_entrypoint(tmp_path: Path) -> None:
+    """Verify asmopt.py runs cleanly as a standalone CLI subprocess."""
+    in_asm = tmp_path / "in.asm"
+    out_asm = tmp_path / "out.asm"
+    src_c = tmp_path / "src.c"
+    in_asm.write_text("F\tproc\tfar\n\tles\tbx,dword ptr [bp+6]\n\tmov\tal,byte ptr es:[bx]\n\tret\t4\nF\tendp\n")
+    src_c.write_text("Byte far pascal F(void);\n")
+    subprocess.run([sys.executable, str(SCRIPT), str(in_asm), str(out_asm), str(src_c)], check=True)
+    assert "les\tdi,dword ptr [bp+6]" in out_asm.read_text()
 
 
 VOID = "void far pascal F(void);\n"

@@ -11,14 +11,32 @@ from __future__ import annotations
 import ast
 import operator
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 
-from pas2bcc.loops import closing, masked
+from pas2bcc.loops import bracket_pairs, closing, masked
 
 SWITCH = re.compile(r"\bswitch \(")
 LABEL = re.compile(r"[\s\\]*(?:case\b([^:?]*)|(default)[\s\\]*):(?!:)")
 WIDTHS = {"uint8_t": "_AL", "int8_t": "_AL", "char": "_AL", "uint16_t": "_AX", "int16_t": "_AX", "int": "_AX"}
+_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_STMT_DELIM = re.compile(r"[;{}]")
+_IDENT_RE = re.compile(r"\b[A-Za-z_]\w*")
+_WORD_RE = re.compile(r"\w+")
+_MEMBER_STEP = re.compile(r"\s*(?:\.|->)\s*(\w+)")
+_CAST_RE = re.compile(r"\(\s*(?:const\s+)?(?:(?:struct|union)\s+)?(\w+)(?:[\s*]|NEAR|FAR|\(\*\)|\[[^\]]*\])*\)\s*(?=[\w(*&])")
+_OP_CHARS = re.compile(r"[-+*/%&|<>]")
+_OFFSET_RE = re.compile(r" [-+] ")
+_MACRO_DEF = re.compile(r"^#define (\w+)(\(([^)]*)\))? *((?:[^\n]*\\\n)*[^\n]*)", re.M)
+_PREPROC_LINE = re.compile(r"^#(?:[^\n]*\\\n)*[^\n]*", re.M)
+_VALUE_DEF = re.compile(r"^#define (\w+) +([^\n]*[^\\\n])$", re.M)
+_STRUCT_HEAD = re.compile(r"\b(?:struct|union)\b[\s\w]*$")
+_STRUCT_TAG = re.compile(r"\b(struct|union)\s*(\w*)\s*$")
+_DECL_HEAD = re.compile(r"[\s*]*((?:\w+\s+)*?)(\w+)\b(?=[\s*][\s*(]*\w)")
+_DECL_PART = re.compile(r"[\s*(]*(\w+)\s*(?:$|[=;)\[(])")
+_NOISE_RE = re.compile(r"\b(?:const|extern|static|NEAR|FAR|CDECL|volatile|far|near|typedef|struct|union)\b")
+_NON_NEWLINE = re.compile(r"[^\n]")
+_KEYWORDS = frozenset({"return", "else", "goto", "case", "do", "if", "while", "for", "switch"})
 
 OPERATORS: dict[type[ast.operator], Callable[[int, int], int]] = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
                                                                 ast.Div: operator.floordiv, ast.BitOr: operator.or_, ast.LShift: operator.lshift}
@@ -40,7 +58,7 @@ def constant(label: str, macros: dict[str, str]) -> int:
 
 
 def masked_comments(text: str) -> str:
-    return re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return _COMMENT_RE.sub(" ", text) if "/*" in text else text
 
 
 def uses_table(labels: list[int]) -> bool:
@@ -54,6 +72,8 @@ def joined(text: str) -> str:
 
 def outer(blank: str) -> str:
     """blank with everything inside brackets removed from sight, at the same offsets."""
+    if "(" not in blank and "[" not in blank and "{" not in blank:
+        return blank
     depth, out = 0, []
     for ch in blank:
         depth -= ch in ")]}"
@@ -76,10 +96,14 @@ class Types:
         self.blank = masked(text)
         self.macros: list[tuple[int, str, list[str] | None, tuple[str, int]]] = [
             (m.start(), m[1], [x.strip() for x in m[3].split(",")] if m[2] else None, (joined(masked_comments(m[4])), len(m[0])))
-                       for m in re.finditer(r"^#define (\w+)(\(([^)]*)\))? *((?:[^\n]*\\\n)*[^\n]*)", text, re.M)]
-        code = re.sub(r"^#(?:[^\n]*\\\n)*[^\n]*", lambda m: re.sub(r"[^\n]", " ", m[0]), self.blank, flags=re.M)
+            for m in _MACRO_DEF.finditer(text)]
+        self.macros_by_name: dict[str, list[tuple[int, str, list[str] | None, tuple[str, int]]]] = {}
+        for macro in self.macros:
+            self.macros_by_name.setdefault(macro[1], []).append(macro)
+        code = _PREPROC_LINE.sub(lambda m: " " * len(m[0]) if "\n" not in m[0] else _NON_NEWLINE.sub(" ", m[0]), self.blank)
         self.code = code
-        self.values = {m[1]: m[2].strip() for m in re.finditer(r"^#define (\w+) +([^\n]*[^\\\n])$", masked_comments(text), re.M)}
+        self._code_close = bracket_pairs(code)
+        self.values = {m[1]: m[2].strip() for m in _VALUE_DEF.finditer(masked_comments(text))}
         self.structs: dict[str, dict[str, str]] = {}
         self.struct_tags: set[str] = set()
         self.globals: dict[str, str] = {}
@@ -96,7 +120,9 @@ class Types:
                 continue
             head = code[at:m.start()]
             if m[0] == "{" and re.search(r"\)\s*$", head):
-                end = closing(code, m.start())
+                end = self._code_close.get(m.start())
+                if end is None:
+                    end = closing(code, m.start())
                 opened = head.index("(")
                 names = self.declared(head[:opened] + "()")
                 self.globals.update(names)
@@ -110,7 +136,12 @@ class Types:
                 self.blocks[m.start()] = self.scopes(m.start(), end)
                 at = end + 1
             else:
-                end = closing(code, m.start()) if m[0] == "{" else m.start()
+                if m[0] == "{":
+                    end = self._code_close.get(m.start())
+                    if end is None:
+                        end = closing(code, m.start())
+                else:
+                    end = m.start()
                 end = code.index(";", end)
                 found = self.members(code[at:end + 1])
                 if re.match(r"\s*typedef\b", head):
@@ -123,34 +154,46 @@ class Types:
                 else:
                     self.globals.update(found)
                 at = end + 1
+        self._routine_starts = [start for start, _ in self.routines]
+
+    def _macro_at(self, name: str, at: int) -> tuple[int, str, list[str] | None, tuple[str, int]] | None:
+        cands = self.macros_by_name.get(name)
+        if not cands:
+            return None
+        for macro in reversed(cands):
+            if macro[0] < at:
+                return macro
+        return None
 
     def declared(self, statement: str) -> dict[str, str]:
         """`T *A[3], B` -> {A: T, B: T}."""
-        words = re.match(r"[\s*]*((?:\w+\s+)*?)(\w+)\b(?=[\s*][\s*(]*\w)", re.sub(rf"\b(?:{'|'.join(self.NOISE)}|struct|union)\b", " ", statement))
-        if words is None or words[1].strip() or words[2] in ("return", "else", "goto", "case", "do", "if", "while", "for", "switch"):
+        text = _NOISE_RE.sub(" ", statement)
+        words = _DECL_HEAD.match(text)
+        if words is None or words[1].strip() or words[2] in _KEYWORDS:
             return {}
-        text = re.sub(rf"\b(?:{'|'.join(self.NOISE)}|struct|union)\b", " ", statement)
         rest = outer(text[words.end():]) if "(*" not in text else text[words.end():]
-        parts = [(m, part) for part in rest.split(",") if (m := re.match(r"[\s*(]*(\w+)\s*(?:$|[=;)\[(])", part))]
-        names = [m for m, _ in parts]
+        parts = [(m, part) for part in rest.split(",") if (m := _DECL_PART.match(part))]
         found: dict[str, str] = {}
         for m, part in parts:
             found[m[1]] = kind = Kind(words[2])
             kind.levels = m[0].count("*") + part.count("[")
             self.levels[m[1]] = max(kind.levels, self.levels.get(m[1], 0))
-        self.pointers.update(m[1] for m in names if "*" in m[0])
+            if "*" in m[0]:
+                self.pointers.add(m[1])
         return found
 
     def scopes(self, start: int, end: int) -> list[tuple[int, int, str, str]]:
         """The variables declared in the blocks of a routine, each with the span it is known in."""
         found: list[tuple[int, int, str, str]] = []
         ends, at = [end], start + 1
-        while (m := re.compile(r"[;{}]").search(self.code, at, end)) is not None:
-            if m[0] == "{" and re.search(r"\b(?:struct|union)\b[\s\w]*$", self.code[at:m.start()]):
-                at = self.code.index(";", closing(self.code, m.start())) + 1
+        while (m := _STMT_DELIM.search(self.code, at, end)) is not None:
+            if m[0] == "{" and _STRUCT_HEAD.search(self.code[at:m.start()]):
+                c = self._code_close.get(m.start())
+                at = self.code.index(";", c if c is not None else closing(self.code, m.start())) + 1
                 continue
             if m[0] == "{":
-                ends.append(closing(self.code, m.start()))
+                c = self._code_close.get(m.start())
+                ends.append(c if c is not None else closing(self.code, m.start()))
             elif m[0] == "}":
                 ends.pop()
             else:
@@ -162,9 +205,9 @@ class Types:
         """The names declared anywhere in body; a nested struct becomes a type of its own."""
         found: dict[str, str] = {}
         at = 0
-        while m := re.compile(r"[;{}]").search(body, at):
+        while m := _STMT_DELIM.search(body, at):
             head = body[at:m.start()]
-            if m[0] == "{" and (tag := re.search(r"\b(struct|union)\s*(\w*)\s*$", head)):
+            if m[0] == "{" and (tag := _STRUCT_TAG.search(head)):
                 end = closing(body, m.start())
                 stop = body.index(";", end)
                 kind = f"struct {len(self.structs)}"
@@ -188,45 +231,47 @@ class Types:
         e = expression.strip()
         while e.startswith("(") and closing(e, 0) == len(e) - 1:
             e = e[1:-1].strip()
-        if m := re.match(r"\(\s*(?:const\s+)?(?:(?:struct|union)\s+)?(\w+)(?:[\s*]|NEAR|FAR|\(\*\)|\[[^\]]*\])*\)\s*(?=[\w(*&])", e):
+        if m := _CAST_RE.match(e):
             if m[1] in WIDTHS or m[1] in self.structs or m[1] in ("int32_t", "uint32_t"):
                 return m[1]
         if e[:1] in ("*", "&"):
             return self.of(e[1:], at)
-        if re.search(r"[-+*/%&|<>]", outer(e).replace("->", ".")):
+        if _OP_CHARS.search(outer(e).replace("->", ".")):
             return "int"
-        base = re.match(r"\w+", e)
+        base = _WORD_RE.match(e)
         if e.startswith("("):
             end = closing(e, 0) + 1
             inner = e[1:end - 1]
             comma = outer(inner).rfind(",")
             if comma >= 0:
                 inner = inner[comma + 1:]
-            offset = re.search(r" [-+] ", outer(inner))  # a pointer and a number
+            offset = _OFFSET_RE.search(outer(inner))  # a pointer and a number
             kind = self.of(inner[:offset.start()] if offset else inner, at)
         elif base:
             end = base.end()
-            macro = next((x for x in reversed(self.macros) if x[1] == base[0] and x[0] < at), None)
-            if base[0] in ("FAR_CELL", "FAR_CELL3") and end < len(e):
+            bname = base[0]
+            macro = self._macro_at(bname, at)
+            if bname in ("FAR_CELL", "FAR_CELL3") and end < len(e):
                 values, end = self.arguments(["Type"], e, end)  # the cell's type is an argument
                 kind = values["Type"]
             elif macro and (macro[2] is None or e[end:end + 1] == "("):
                 text = macro[3][0]
                 if macro[2] is not None:
                     values, end = self.arguments(macro[2], e, end)
-                    text = re.sub(r"\w+", lambda m: values.get(m[0], m[0]), text)
-                return self.of(text + e[end:], macro[0] if base[0] in text.split() else at)
+                    text = _WORD_RE.sub(lambda m: values.get(m[0], m[0]), text)
+                return self.of(text + e[end:], macro[0] if bname in text.split() else at)
             else:
                 place = self.place(at)
-                routine, local = next(((start, names) for start, names in reversed(self.routines) if start < place), (0, {}))
-                inner = next((x[3] for x in reversed(self.blocks.get(routine, [])) if x[2] == base[0] and x[0] < place < x[1]), None)
-                kind = inner or local.get(base[0]) or self.globals.get(base[0])
+                ridx = bisect_right(self._routine_starts, place - 1) - 1
+                routine, local = self.routines[ridx] if ridx >= 0 else (0, {})
+                inner = next((x[3] for x in reversed(self.blocks.get(routine, [])) if x[2] == bname and x[0] < place < x[1]), None)
+                kind = inner or local.get(bname) or self.globals.get(bname)
         else:
             return None
         while end < len(e):
             if e[end] in "([":
                 end = closing(e, end) + 1
-            elif step := re.compile(r"\s*(?:\.|->)\s*(\w+)").match(e, end):
+            elif step := _MEMBER_STEP.match(e, end):
                 kind = self.structs.get(kind or "", {}).get(step[1])
                 end = step.end()
             else:
@@ -235,20 +280,28 @@ class Types:
 
     def expanded(self, expression: str, at: int, depth: int = 0) -> str:
         """An expression at an offset with its macros replaced."""
-        out, i = "", 0
-        while m := re.compile(r"\b[A-Za-z_]\w*").search(expression, i):
-            out += expression[i:m.start()]
-            i = m.end()
-            macro = next((x for x in reversed(self.macros) if x[1] == m[0] and x[0] < at), None)
-            if macro is None or depth > 12 or macro[2] is not None and expression[i:i + 1] != "(":
-                out += m[0]
+        if not self.macros_by_name or depth > 12:
+            return expression
+        out: list[str] = []
+        pos = last = 0
+        while m := _IDENT_RE.search(expression, pos):
+            name = m[0]
+            macro = self._macro_at(name, at)
+            if macro is None or macro[2] is not None and expression[m.end():m.end() + 1] != "(":
+                pos = m.end()
                 continue
+            out.append(expression[last:m.start()])
+            pos = m.end()
             text = macro[3][0]
             if macro[2] is not None:
-                values, i = self.arguments(macro[2], expression, i)
-                text = re.sub(r"\w+", lambda w, _v=values: _v.get(w[0], w[0]), text)
-            out += self.expanded(text, at, depth + 1)
-        return out + expression[i:]
+                values, pos = self.arguments(macro[2], expression, pos)
+                text = _WORD_RE.sub(lambda w, _v=values: _v.get(w[0], w[0]), text)
+            out.append(self.expanded(text, at, depth + 1))
+            last = pos
+        if not out:
+            return expression
+        out.append(expression[last:])
+        return "".join(out)
 
     @staticmethod
     def arguments(names: list[str], expression: str, start: int) -> tuple[dict[str, str], int]:

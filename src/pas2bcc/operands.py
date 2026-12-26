@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 from pas2bcc.cases import Types, joined, outer
-from pas2bcc.loops import closing, masked
+from pas2bcc.loops import bracket_pairs, closing, masked
 from pas2bcc.stores import direct, is_constant
 
 LEVELS = [{"==", "!=", "<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/", "%"}]
@@ -19,6 +19,19 @@ OPERATOR = re.compile(r"(?<= )(==|!=|<=|>=|<<|>>|[-+*/%<>])(?=[ \n\\])")
 LONGS = {"+": "SUM", "-": "DIFFERENCE", "*": "PRODUCT", "/": "QUOTIENT", ">": "GREATER", ">=": "AT_LEAST", "<": "LESS", "<=": "AT_MOST", "==": "EQUAL"}
 STACKED = {"+": "WORD_SUM", "-": "WORD_DIFFERENCE", "==": "WORD_EQUAL", "/": "INT_QUOTIENT", "%": "INT_REMAINDER"}
 WORDS = {"int32_t": "long", "uint32_t": "long", "int": "int", "int16_t": "int", "uint16_t": "uint16_t", "uint8_t": "byte", "int8_t": "int", "char": "int"}
+_OPEN_BRACKET = re.compile(r"[(\[{]")
+_IDENT_RE = re.compile(r"\b[A-Za-z_]\w*")
+_ARITHMETIC_RE = re.compile(r" (?:<<|>>|[-+*/%&|^]) |\)(?:<<|>>|[-+*/%])\(")
+_INT_CAST_RE = re.compile(r"\((?:int|uint16_t)\)\s*(?=[\w(*])")
+_LONG_CAST_RE = re.compile(r"^\(u?int32_t\)\s*(?=[\w(*])")
+_ABS_RE = re.compile(r"(?:INT_ABS|__abs__)\(.*\)")
+_LONG_CALL_RE = re.compile(r"(?:LONG_\w+|ROUND)\(.*\)")
+_CMP_LOGIC_RE = re.compile(r" (?:==|!=|<=|>=|<|>|&&|\|\|) ")
+_BIN_SPLIT_RE = re.compile(r"(?<= )(?:<<|>>|[-+*/%&|^])(?= )")
+_PTR_CAST_RE = re.compile(r"\(\w[\w ]*\*+ ?\)")
+_UINT_CAST_RE = re.compile(r"\(u?int\d*(?:_t)?\)")
+_TAIL_WORD_RE = re.compile(r"\w+$")
+_LONG_LIT_RE = re.compile(r"\d[Uu]?[Ll]\b")
 
 
 def bare(expression: str) -> str:
@@ -47,41 +60,52 @@ def subscripts(expression: str, values: dict[str, str]) -> int:
 class Operands:
     def __init__(self, text: str) -> None:
         self.text, self.blank, self.types = text, masked(text), Types(text)
+        self.close = bracket_pairs(self.blank)
         self.count: list[str] = []
 
     def region(self, start: int, end: int) -> str:
         """text[start:end] with the operands inside it spelled out."""
         seen = self.sight(start, end)
-        out, at = "", 0
-        for m in [*BREAK.finditer(seen), None]:
-            stop = m.start() if m else len(seen)
-            out += self.expression(start + at, start + stop, 0)
-            if m:
-                out += self.text[start + stop:start + m.end()]
-                at = m.end()
-        return out
+        out: list[str] = []
+        at = 0
+        for m in BREAK.finditer(seen):
+            stop = m.start()
+            out.append(self.expression(start + at, start + stop, 0))
+            out.append(self.text[start + stop:start + m.end()])
+            at = m.end()
+        out.append(self.expression(start + at, end, 0))
+        return "".join(out)
 
     def sight(self, start: int, end: int) -> str:
         """blank[start:end] without what brackets enclose."""
-        out, i = [], start
-        while i < end:
-            if self.blank[i] in "([{":
-                close = closing(self.blank, i)
-                if close < end:
-                    out.append("(" + " " * (close - i - 1) + ")")
-                    i = close + 1
-                    continue
-            out.append(self.blank[i])
-            i += 1
+        m = _OPEN_BRACKET.search(self.blank, start, end)
+        if m is None:
+            return self.blank[start:end]
+        out: list[str] = []
+        pos = start
+        while m is not None:
+            i = m.start()
+            close = self.close.get(i)
+            if close is not None and close < end:
+                out.append(self.blank[pos:i])
+                out.append("(" + " " * (close - i - 1) + ")")
+                pos = close + 1
+                m = _OPEN_BRACKET.search(self.blank, pos, end)
+            else:
+                m = _OPEN_BRACKET.search(self.blank, i + 1, end)
+        if not out:
+            return self.blank[start:end]
+        out.append(self.blank[pos:end])
         return "".join(out)
 
-    def expression(self, start: int, end: int, level: int) -> str:
+    def expression(self, start: int, end: int, level: int, seen: str | None = None) -> str:
         if level == len(LEVELS):
             return self.brackets(start, end)
-        seen = self.sight(start, end)
+        if seen is None:
+            seen = self.sight(start, end)
         found = [m for m in OPERATOR.finditer(seen) if m[1] in LEVELS[level] and seen[:m.start()].strip(" \n\\\t")]
         if not found:
-            return self.expression(start, end, level + 1)
+            return self.expression(start, end, level + 1, seen)
         m = found[-1]
         middle, after = start + m.start(), start + m.end()
         left, right = self.expression(start, middle, level), self.expression(after, end, level + 1)
@@ -151,52 +175,68 @@ class Operands:
 
     def constant(self, name: str) -> str:
         """A constant without the names of others."""
+        values = self.types.values
         for _ in range(9):
-            name = re.sub(r"\b[A-Za-z_]\w*", lambda m: self.types.values.get(m[0], m[0]), name)
+            nxt = _IDENT_RE.sub(lambda m: values.get(m[0], m[0]), name)
+            if nxt == name:
+                break
+            name = nxt
         return name
 
     def brackets(self, start: int, end: int) -> str:
-        out, i = "", start
-        while i < end:
-            if self.blank[i] in "([{":
-                close = closing(self.blank, i)
-                if close < end:
-                    out += self.text[i] + self.region(i + 1, close) + self.text[close]
-                    i = close + 1
-                    continue
-            out += self.text[i]
-            i += 1
-        return out
+        m = _OPEN_BRACKET.search(self.blank, start, end)
+        if m is None:
+            return self.text[start:end]
+        out: list[str] = []
+        pos = start
+        while m is not None:
+            i = m.start()
+            close = self.close.get(i)
+            if close is not None and close < end:
+                out.append(self.text[pos:i + 1])
+                out.append(self.region(i + 1, close))
+                out.append(self.text[close])
+                pos = close + 1
+                m = _OPEN_BRACKET.search(self.blank, pos, end)
+            else:
+                m = _OPEN_BRACKET.search(self.blank, i + 1, end)
+        if not out:
+            return self.text[start:end]
+        out.append(self.text[pos:end])
+        return "".join(out)
 
     def kind(self, expression: str, at: int) -> str | None:
         """int, uint16_t, byte or long; None for anything else."""
         try:
-            if re.fullmatch(r"(?:INT_ABS|__abs__)\(.*\)", joined(expression)):
+            j = joined(expression)
+            if _ABS_RE.fullmatch(j):
                 return "int"
-            if re.fullmatch(r"(?:LONG_\w+|ROUND)\(.*\)", joined(expression).strip()) and closing(joined(expression).strip(), joined(expression).strip().index("(")) == len(joined(expression).strip()) - 1:
+            js = j.strip()
+            if _LONG_CALL_RE.fullmatch(js) and closing(js, js.index("(")) == len(js) - 1:
                 return "long"
             e = self.types.expanded(expression, at).strip()
             while e.startswith("(") and closing(e, 0) == len(e) - 1:
                 e = e[1:-1].strip()
             if is_constant(e, self.types.values):
-                return "long" if re.search(r"\d[Uu]?[Ll]\b", self.constant(e)) else "int"
-            if re.search(r" (?:==|!=|<=|>=|<|>|&&|\|\|) ", outer(e)):
+                return "long" if _LONG_LIT_RE.search(self.constant(e)) else "int"
+            oe = outer(e)
+            if _CMP_LOGIC_RE.search(oe):
                 return None
-            parts = [x for x in re.split(r"(?<= )(?:<<|>>|[-+*/%&|^])(?= )", outer(e)) if x.strip()]
+            parts = [x for x in _BIN_SPLIT_RE.split(oe) if x.strip()]
             if len(parts) > 1:
                 kinds, i = [], 0
                 for x in parts:
-                    i = outer(e).index(x, i)
+                    i = oe.index(x, i)
                     kinds.append(self.kind(e[i:i + len(x)], at))
                 return None if None in kinds else "long" if "long" in kinds else "uint16_t" if "uint16_t" in kinds else "int"
             if e[:1] in "-~!":
                 return self.kind(e[1:], at)
-            if re.match(r"\(\w[\w ]*\*+ ?\)", e) and "[" not in outer(e):
+            if _PTR_CAST_RE.match(e) and "[" not in oe:
                 return None  # a pointer
-            if "*" not in e[:1] and not re.match(r"\(u?int\d*(?:_t)?\)", e) and (name := re.search(r"\w+$", e)) and name[0] in self.types.pointers:
+            if "*" not in e[:1] and not _UINT_CAST_RE.match(e) and (name := _TAIL_WORD_RE.search(e)) and name[0] in self.types.pointers:
                 return None
             kind = self.types.of(e, at) or ""
-            if getattr(kind, "levels", 0) > e.count("*", 0, len(e) - len(e.lstrip("*"))) + outer(e)[outer(e).rfind(">") + 1:].rpartition(".")[2].count("["):
+            if getattr(kind, "levels", 0) > e.count("*", 0, len(e) - len(e.lstrip("*"))) + oe[oe.rfind(">") + 1:].rpartition(".")[2].count("["):
                 return None  # an array or a pointer
             return WORDS.get(kind) or WORDS.get(self.types.structs.get(kind, {}).get("", ""))
         except (ValueError, RecursionError):
@@ -204,22 +244,21 @@ class Operands:
 
     def in_place(self, operand: str, at: int) -> bool:
         """Whether an instruction can name an operand: a constant, or a word at an address that needs no AX."""
-        if re.search(r"INT_ABS\(|__abs__\(", operand):
+        if "INT_ABS(" in operand or "__abs__(" in operand:
             return False
         cell = self.types.expanded(operand, at).strip()
-        arithmetic = re.compile(r" (?:<<|>>|[-+*/%&|^]) |\)(?:<<|>>|[-+*/%])\(")  # without spaces in RIGHT_FIRST
-        if arithmetic.search(outer(cell)) and not arithmetic.search(outer(operand.strip())):
+        if _ARITHMETIC_RE.search(outer(cell)) and not _ARITHMETIC_RE.search(outer(operand.strip())):
             return True  # a macro without brackets: its operators join those around it
         while True:
             if cell.startswith("(") and closing(cell, 0) == len(cell) - 1:
                 cell = cell[1:-1].strip()
-            elif cast := re.match(r"\((?:int|uint16_t)\)\s*(?=[\w(*])", cell):
+            elif cast := _INT_CAST_RE.match(cell):
                 cell = cell[cast.end():]
             else:
                 break
         if is_constant(cell, self.types.values):
             return True
-        if self.kind(cell, at) == "byte" or re.match(r"\(u?int8_t\)", cell) or arithmetic.search(outer(cell)) \
+        if self.kind(cell, at) == "byte" or re.match(r"\(u?int8_t\)", cell) or _ARITHMETIC_RE.search(outer(cell)) \
                 or re.search(r"\w\($", outer(cell)[:outer(cell).find("(") + 1]):
             return False
         varying = subscripts(cell, self.types.values)

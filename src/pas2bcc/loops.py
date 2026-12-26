@@ -10,13 +10,48 @@ from __future__ import annotations
 import re
 
 IGNORED = re.compile(r'/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+_NON_NEWLINE = re.compile(r"[^\n]")
 FOR = re.compile(r"\bfor \(")
 STEP = {"++": "<=", "--": ">="}
 
 
+def _blank_match(m: re.Match[str]) -> str:
+    s = m[0]
+    return " " * len(s) if "\n" not in s else _NON_NEWLINE.sub(" ", s)
+
+
 def masked(text: str) -> str:
     """text with comments, strings and character constants blanked, at the same offsets."""
-    return IGNORED.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    return IGNORED.sub(_blank_match, text)
+
+
+_BRACKET_RE = re.compile(r"[()\[\]{}]")
+
+
+def bracket_pairs(text: str) -> dict[int, int]:
+    """Map every `(`, `[`, `{` offset in `text` to its matching closing bracket offset (per bracket kind)."""
+    pairs: dict[int, int] = {}
+    parens: list[int] = []
+    squares: list[int] = []
+    braces: list[int] = []
+    for m in _BRACKET_RE.finditer(text):
+        ch = m[0]
+        pos = m.start()
+        if ch == "(":
+            parens.append(pos)
+        elif ch == ")":
+            if parens:
+                pairs[parens.pop()] = pos
+        elif ch == "[":
+            squares.append(pos)
+        elif ch == "]":
+            if squares:
+                pairs[squares.pop()] = pos
+        elif ch == "{":
+            braces.append(pos)
+        elif braces:
+            pairs[braces.pop()] = pos
+    return pairs
 
 
 def closing(text: str, start: int) -> int:

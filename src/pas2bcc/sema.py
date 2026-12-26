@@ -204,12 +204,18 @@ class Program:
         self.units = dict(sorted(self.units.items()))
         self.scopes: dict[str, dict[str, Symbol]] = {}  # unit -> its interface and implementation names
         self.public: dict[str, dict[str, Symbol]] = {}  # unit -> its interface names
+        self._visible_public: dict[str, dict[str, Symbol]] = {}
         self.types_done: dict[int, Type] = {}
         self.externals: dict[str, Type] = {}
         for name in self.units:
             self.public[name], self.scopes[name] = {}, {}
         for name in self.uses_order():
             self.declare(name, self.units[name].interface, self.public[name], self.scopes[name])
+        for name, unit in self.units.items():
+            merged: dict[str, Symbol] = {}
+            for used in unit.uses:
+                merged.update(self.public.get(used.lower(), {}))
+            self._visible_public[name] = merged
         for name, unit in self.units.items():
             self.declare(name, unit.implementation, None, self.scopes[name])
         if oracle is not None:
@@ -450,6 +456,9 @@ class Program:
         return self.externals[key]
 
     def find_public(self, unit: str, key: str) -> Symbol | None:
+        vis = self._visible_public.get(unit)
+        if vis is not None:
+            return vis.get(key)
         for name in reversed(self.units[unit].uses):
             s = self.public.get(name.lower(), {}).get(key)
             if s is not None:
