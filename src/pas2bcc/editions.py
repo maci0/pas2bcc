@@ -15,11 +15,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+from pas2bcc.config import DEFAULT_EDITIONS
+from pas2bcc.ne import load_ne_image, logical_segment_bytes, ne_relocations
 from pas2bcc.omf import SEGMENT_TARGET, fixup_targets, mask, mask_far_calls, read_omf
 
-EDITIONS = {  # the reference, the MAP file of its Pascal build, the defines
-    "english": ("original/holiday_en.exe", "bin/english/HOLIDAY.MAP", ("ENGLISH", "SPLICE")),
-}
+EDITIONS = dict(DEFAULT_EDITIONS)
 TEXT_BASE = 0xD000  # the offsets CODE_TEXT literals get, past those of any segment
 CODE_TEXT = re.compile(r'\bCODE_TEXT\(((?:\s*"(?:[^"\\]|\\.)*")+)\s*\)')
 C_ADDRESS = re.compile(r"/\* ADDRESS: MAIN 0x([0-9a-fA-F]+) \*/")
@@ -132,10 +132,7 @@ def in_order(candidates: list[tuple[int, int, int]]) -> dict[int, tuple[int, int
 
 def compare(exe: Path, map_file: Path, objects: dict[str, tuple[Path, bytes]]) -> dict[str, list[tuple[str, Span | None]]]:
     """unit -> its C routines, each with its place in the edition or None. objects: unit -> its object and own constants."""
-    from decompile import logical_segment_bytes
-    from rebrew.formats.ne_analysis import NeImage
-
-    image = NeImage(exe)
+    image = load_ne_image(exe)
     units = {m[4].upper(): Span(int(m[1], 16) - 1, int(m[2], 16), int(m[2], 16) + int(m[3], 16))
              for m in MAP_UNIT.finditer(map_file.read_text(encoding="latin-1"))}
     segments: dict[int, bytes] = {}
@@ -177,10 +174,8 @@ def name_conflicts(exe: Path, objects: dict[str, tuple[Path, bytes]], found: dic
     """How many names the C uses, and a line for each that stands for several addresses or for other code than its
     routine's. An address is (kind, a, b): 0 a routine's segment and offset, 1 and 2 an import's module and ordinal or name,
     3 an offset in the data segment."""
-    from rebrew.formats.ne_analysis import NeImage
-    from rebrew.formats.ne_relocations import TARGET_MASK, read_segment_fixups
-
-    image = NeImage(exe)
+    TARGET_MASK, read_segment_fixups, _ = ne_relocations()
+    image = load_ne_image(exe)
     raw: dict[int, bytes] = {}
     pointers: dict[tuple[int, int], tuple[int, int, int]] = {}  # (segment, place of a far pointer) -> what it names
     for segment in image.segment_records:

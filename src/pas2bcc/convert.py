@@ -1,12 +1,12 @@
 """Translate Pascal routines that have no C yet, compile them, and keep the ones that match byte for byte.
 
-    uv run python tools/cbuild/convert.py [UNIT ...] [--show NAME]
+    pas2bcc-convert [UNIT ...] [--show NAME]
 
-For every addressed routine of src/main outside src/c, translate.py writes C; each unit's translations are
-compiled in one file through the c_build.py pipeline (Borland C++, asmopt, wasm, delphify) with SPLICE
-defined, and each routine's code is compared with the original EXE: the same bytes outside relocated
-positions, up to the return. Prints one line per routine: EXACT, diff, or the
-construct that blocked translation.
+For every addressed routine in the Pascal source tree outside the existing C sources, translate.py writes C;
+each unit's translations are compiled in one file through the c_build.py pipeline (Borland C++, asmopt, wasm,
+delphify) with SPLICE defined, and each routine's code is compared with the original EXE: the same bytes
+outside relocated positions, up to the return. Prints one line per routine: EXACT, diff, or the construct that
+blocked translation.
 """
 
 from __future__ import annotations
@@ -21,22 +21,19 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pas2bcc.c_build import C_ADDRESS, compile_unit  # noqa: E402
-from pas2bcc.omf import listing, mask, mask_far_calls, read_omf  # noqa: E402
-from pas2bcc.oracle import Oracle  # noqa: E402
-from pas2bcc.pascal import Routine  # noqa: E402
-from pas2bcc.sema import Program  # noqa: E402
-from pas2bcc.sources import c_sources, find_root  # noqa: E402
-
-ROOT = find_root()
-if ROOT is not None:
-    sys.path.insert(0, str(ROOT / "tools"))
-from pas2bcc.translate import Output, Translator, Unsupported  # noqa: E402
+from pas2bcc.c_build import C_ADDRESS, compile_unit
+from pas2bcc.config import load_config
+from pas2bcc.ne import load_ne_image, logical_segment_bytes
+from pas2bcc.omf import listing, mask, mask_far_calls, read_omf
+from pas2bcc.oracle import Oracle
+from pas2bcc.pascal import Routine
+from pas2bcc.sema import Program
+from pas2bcc.sources import c_sources
+from pas2bcc.translate import Output, Translator, Unsupported
 
 PRELUDE = '#include "types.h"\n'
 ENTER = 0xC8
 PUBLIC_NAME = 32  # Borland C++ keeps the first 32 characters of an identifier
-WORK = (ROOT / ".scratch" / "convert") if ROOT is not None else Path(".scratch/convert")
 
 
 COMPILERS = 8  # compiler containers run at once; each batch has its own file names
@@ -86,23 +83,29 @@ def addressed(program: Program) -> list[tuple[str, Routine]]:
     return out
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("units", nargs="*", help="Pascal unit names (default: all)")
+    parser.add_argument("--root", type=Path, help="project root directory")
+    parser.add_argument("--original", type=Path, help="reference NE executable")
+    parser.add_argument("--work", type=Path, help="working directory for oracle cache and listings")
+    parser.add_argument("--entry-dpr", help="entry .DPR filename limiting parsed Pascal units")
     parser.add_argument("--converted", action="store_true",
-                        help="translate the routines src/c already has instead: measures the translator where a "
+                        help="translate the routines already present in C instead: measures the translator where a "
                              "matching C is known to exist")
     parser.add_argument("--show", action="append", default=[], help="print C and listings for this routine")
-    args = parser.parse_args()
-    done = {int(a, 16) for f in c_sources().values() for a in C_ADDRESS.findall(f.read_text(encoding="latin-1"))}
-    oracle = Oracle(WORK / "oracle.json", WORK / "probe")
-    program = Program(ROOT / "src" / "main", oracle=oracle)
+    args = parser.parse_args(argv)
+    cfg = load_config(args.root)
+    root = cfg.require_root()
+    work_dir = args.work or cfg.convert_dir
+    original_exe = args.original or cfg.original_exe
+    entry_dpr = args.entry_dpr if args.entry_dpr is not None else cfg.entry_dpr
+    done = {int(a, 16) for f in c_sources(cfg.c_root).values() for a in C_ADDRESS.findall(f.read_text(encoding="latin-1"))}
+    oracle = Oracle(work_dir / "oracle.json", work_dir / "probe", delphi_image=cfg.delphi_image)
+    program = Program(cfg.pas_root, oracle=oracle, entry_dpr=entry_dpr)
     routines = addressed(program)
     starts = sorted({r.address for _, r in routines})
-    from decompile import ORIGINAL, logical_segment_bytes
-    from rebrew.formats.ne_analysis import NeImage
-
-    image = NeImage(ORIGINAL)
+    image = load_ne_image(original_exe)
     segments: dict[int, bytes] = {}
 
     def reference(address: int) -> bytes:
@@ -130,7 +133,7 @@ def main() -> int:
                          if (op := x.split()[1]) in ("ret", "retf")), True)
         return True
 
-    WORK.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
     blocked: collections.Counter[str] = collections.Counter()
     results: dict[str, int] = collections.Counter()
     by_unit: dict[str, list] = collections.defaultdict(list)
@@ -185,14 +188,14 @@ def main() -> int:
                 externs.update(out.externs)
                 text = text.replace(f" {name}(", f" CV{k}_{v}(", 1)  # one public per variant
                 bodies[f"CV{k}_{v}"] = f"#ifdef SPLICE\n/* ADDRESS: MAIN {r.address:#010x} */\n{chain}{frame}{text}\n#endif\n"
-        work = WORK / stem.lower()  # its own directory
+        work = work_dir / stem.lower()  # its own directory
         work.mkdir(exist_ok=True)
         source = work / f"{stem}.c"
         while True:
             source.write_text(PRELUDE + "\n".join(structs.values()) + "\n" + "\n".join(externs.values()) + "\n\n"
                               + "\n".join(bodies.values()), encoding="latin-1")
             try:
-                return read_omf(compile_unit(ROOT, source, stem.lower(), work, ("SPLICE",), WORK / "listings"))
+                return read_omf(compile_unit(root, source, stem.lower(), work, ("SPLICE",), work_dir / "listings", config=cfg))
             except SystemExit as e:
                 rejected = {n for line in str(e).splitlines() if "rror" in line or "FRAME" in line
                             for n in re.findall(r"\bCV\d+_\d+\b", line)} & set(bodies)

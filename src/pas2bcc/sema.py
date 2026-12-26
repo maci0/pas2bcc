@@ -87,21 +87,41 @@ class Symbol:
 
 
 class Program:
-    """Every unit of src/main parsed for one edition, with global symbols per unit."""
+    """Every reachable Pascal unit in `directory` parsed for one edition, with global symbols per unit."""
 
-    def __init__(self, directory: Path, defines: frozenset[str] = frozenset(), oracle=None) -> None:
-        """oracle: an oracle.Oracle answering the instance size of external (VCL) parent classes."""
+    def __init__(
+        self,
+        directory: Path,
+        defines: frozenset[str] = frozenset(),
+        oracle=None,
+        entry_dpr: str | Path | None = None,
+    ) -> None:
+        """Load units from `directory`.
+
+        oracle: an oracle.Oracle answering the instance size of external (VCL) parent classes.
+        entry_dpr: optional `.DPR` file limiting parsed units to those reachable from its `uses` clause.
+        When omitted, uses a single `*.DPR` if unique, or `HOLIDAY.DPR` if present, else all `*.PAS` files.
+        """
         self.oracle = oracle
         self.units: dict[str, Unit] = {}
         self.pending: list = []  # (pointer type, unit, target node, scope): resolved after a section
         self.classes: list = []  # (class type, unit, scope): laid out after all units are declared
         self.laid: set[int] = set()  # ids of the classes laid out; self.classes keeps them alive
         self.laid_classes = 0  # leading entries of self.classes laid out
-        # Only the units HOLIDAY.DPR reaches under these defines: src/main also holds Plus units
-        # written in later Delphi syntax.
         files = {path.stem.lower(): path for path in directory.glob("*.PAS")}
-        dpr = directory / "HOLIDAY.DPR"
-        if dpr.is_file():
+        dpr: Path | None = None
+        if entry_dpr is not None:
+            candidate = Path(entry_dpr)
+            candidate = candidate if candidate.is_absolute() else directory / candidate
+            if candidate.is_file():
+                dpr = candidate
+        else:
+            dprs = sorted(directory.glob("*.DPR"))
+            if len(dprs) == 1:
+                dpr = dprs[0]
+            elif (directory / "HOLIDAY.DPR").is_file():
+                dpr = directory / "HOLIDAY.DPR"
+        if dpr is not None:
             todo = [u.lower() for u in parse(dpr.read_bytes().decode("latin-1"), defines, directory).uses]
         else:  # a test directory: every unit
             todo = list(files)

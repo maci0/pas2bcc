@@ -27,10 +27,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from capstone import CS_ARCH_X86, CS_MODE_16, Cs
-from rebrew.formats.ne_analysis import NeImage
-from rebrew.formats.ne_relocations import read_segment_fixups
 
-DELPHI_IMAGE = "192.168.0.100:5000/rebrew/delphi:1.0-win16"
+from pas2bcc.config import DEFAULT_DELPHI_IMAGE
+from pas2bcc.ne import load_ne_image, ne_relocations
+
+DELPHI_IMAGE = DEFAULT_DELPHI_IMAGE
 PROBE_USES = ("WinTypes", "WinProcs", "SysUtils", "Classes", "Graphics", "Controls", "Forms", "StdCtrls",
               "ExtCtrls", "Buttons", "Dialogs", "Menus", "FileCtrl", "MPlayer")
 PARALLEL_PROBES = 4
@@ -66,8 +67,9 @@ def question_source(i: int, q: tuple) -> str:
 
 
 class Oracle:
-    def __init__(self, cache: Path, work: Path) -> None:
+    def __init__(self, cache: Path, work: Path, delphi_image: str = DELPHI_IMAGE) -> None:
         self.cache_path, self.work = cache, work
+        self.delphi_image = delphi_image
         self.answers: dict[str, object] = json.loads(cache.read_text()) if cache.is_file() else {}
 
     def known(self, q: tuple) -> bool:
@@ -119,7 +121,7 @@ class Oracle:
         return [(part, uses) for part in parts if part]
 
     def classify_all(self, todo: list[tuple], work: Path) -> None:
-        image = NeImage(work / "PROBE.EXE")
+        image = load_ne_image(work / "PROBE.EXE")
         text = (work / "PROBE.MAP").read_text(errors="replace")
         found = PUBLIC.findall(text)
         units = [(int(s, 16), int(o, 16), int(n, 16), unit) for s, o, n, unit in UNIT_CODE.findall(text)]
@@ -147,7 +149,7 @@ class Oracle:
         (work / "PROBE.DPR").write_text(text, encoding="latin-1")
         # DCC is a 16-bit DOS program in a Docker image; no in-process API exists
         subprocess.run(["docker", "run", "--rm", "-v", f"{work}:/work", "-w", "/work", "--entrypoint", "dcc",
-                        DELPHI_IMAGE, "-GD", "PROBE.DPR"], capture_output=True)
+                        self.delphi_image, "-GD", "PROBE.DPR"], capture_output=True)
         return (work / "PROBE.EXE").is_file() and (work / "PROBE.MAP").is_file()
 
 
@@ -178,7 +180,8 @@ def unit_of(answer: object, units: list[tuple[int, int, int, str]]) -> str | Non
     return next((unit for s, o, size, unit in units if s == at[0] and o <= at[1] < o + size), None)
 
 
-def classify(image: NeImage, segment: int, start: int, end: int | None, q: tuple) -> object:
+def classify(image: object, segment: int, start: int, end: int | None, q: tuple) -> object:
+    _, read_segment_fixups, _ = ne_relocations()
     raw = image.seg_bytes(segment - 1)
     fixups = read_segment_fixups(image.data, image.segment_records[segment - 1], raw)
     code = []

@@ -1,0 +1,204 @@
+"""Project configuration and root discovery for pas2bcc."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT_MARKERS = ("pas2bcc.toml", "rebrew-project.toml")
+
+DEFAULT_BORLAND_IMAGE = "fx8-d2-fixed/borland:3.1-decompme-win16"
+DEFAULT_WATCOM_IMAGE = "fx9-v1196/watcom:2.0-win16"
+DEFAULT_DELPHI_IMAGE = "192.168.0.100:5000/rebrew/delphi:1.0-win16"
+DEFAULT_BORLAND_FLAGS = ("-ml", "-p", "-2", "-O-", "-r-", "-w-par")
+DEFAULT_SKIP_DIRS = frozenset({
+    ".git", ".scratch", ".venv", "build", "output", "dist", "bin", ".rebrew", ".pytest_cache",
+})
+DEFAULT_EXCLUDED_UNITS = frozenset({"DATAVAL", "SPANDATA"})
+DEFAULT_TARGETS: dict[str, tuple[str, str]] = {
+    "main": ("measurement", "HOLIDAY.EXE"),
+    "english": ("english_measurement", "HOLIDAYE.EXE"),
+}
+DEFAULT_EDITIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "english": ("original/holiday_en.exe", "bin/english/HOLIDAY.MAP", ("ENGLISH", "SPLICE")),
+}
+
+
+def find_root(start: Path | None = None) -> Path | None:
+    """Locate the project root via `PAS2BCC_ROOT` or a `pas2bcc.toml` / `rebrew-project.toml` marker."""
+    env = os.environ.get("PAS2BCC_ROOT")
+    if env:
+        return Path(env).resolve()
+    candidates = [start] if start is not None else [Path.cwd(), Path(__file__).resolve()]
+    for base in candidates:
+        for parent in (base, *base.parents):
+            if any((parent / marker).is_file() for marker in ROOT_MARKERS):
+                return parent
+    return None
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    """Paths, tool images, and edition settings for a pas2bcc consumer project."""
+
+    root: Path | None = None
+    c_root: Path = Path("src/c")
+    c_include: Path = Path("src/c/include")
+    pas_root: Path = Path("src/main")
+    data_root: Path = Path("src/data")
+    work_dir: Path = Path("build/c")
+    stage_dir: Path = Path(".scratch/c-build")
+    cache_dir: Path = Path(".scratch/convert/listings")
+    convert_dir: Path = Path(".scratch/convert")
+    oracle_cache: Path = Path(".scratch/oracle/oracle.json")
+    oracle_work: Path = Path(".scratch/oracle")
+    symbols_path: Path = Path("build/c/symbols.txt")
+    original_exe: Path = Path("original/holiday.exe")
+    status_file: Path = Path("status.json")
+    build_script: Path = Path("build.sh")
+    entry_dpr: str | None = "HOLIDAY.DPR"
+    targets: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(DEFAULT_TARGETS))
+    editions: dict[str, tuple[str, str, tuple[str, ...]]] = field(default_factory=lambda: dict(DEFAULT_EDITIONS))
+    skip_dirs: frozenset[str] = DEFAULT_SKIP_DIRS
+    excluded_units: frozenset[str] = DEFAULT_EXCLUDED_UNITS
+    borland_image: str = DEFAULT_BORLAND_IMAGE
+    watcom_image: str = DEFAULT_WATCOM_IMAGE
+    delphi_image: str = DEFAULT_DELPHI_IMAGE
+    borland_flags: tuple[str, ...] = DEFAULT_BORLAND_FLAGS
+    compilers: int = 8
+
+    def resolve(self, path: Path | str) -> Path:
+        """Resolve a config path relative to `root` when `root` is known."""
+        p = Path(path)
+        if p.is_absolute() or self.root is None:
+            return p
+        return self.root / p
+
+    def require_root(self) -> Path:
+        """Return `root`, raising `SystemExit` with setup instructions if unset."""
+        if self.root is not None:
+            return self.root
+        raise SystemExit(
+            "Project root not found (create pas2bcc.toml or rebrew-project.toml, "
+            f"or set PAS2BCC_ROOT) above {Path.cwd()}"
+        )
+
+
+def _read_toml_section(root: Path | None) -> dict[str, object]:
+    if root is None:
+        return {}
+    cfg_file = root / "pas2bcc.toml"
+    if not cfg_file.is_file():
+        return {}
+    data = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+    if isinstance(data.get("tool"), dict) and isinstance(data["tool"].get("pas2bcc"), dict):
+        return data["tool"]["pas2bcc"]
+    return data
+
+
+def _as_path(raw: dict[str, object], key: str, default: Path, root: Path | None) -> Path:
+    value = raw.get(key, default)
+    p = Path(str(value))
+    return p if p.is_absolute() or root is None else root / p
+
+
+def _as_targets(raw: object) -> dict[str, tuple[str, str]]:
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_TARGETS)
+    out: dict[str, tuple[str, str]] = {}
+    for name, spec in raw.items():
+        if isinstance(spec, dict):
+            out[str(name)] = (str(spec["status_key"]), str(spec["exe"]))
+        elif isinstance(spec, (list, tuple)) and len(spec) == 2:
+            out[str(name)] = (str(spec[0]), str(spec[1]))
+    return out
+
+
+def _as_editions(raw: object) -> dict[str, tuple[str, str, tuple[str, ...]]]:
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_EDITIONS)
+    out: dict[str, tuple[str, str, tuple[str, ...]]] = {}
+    for name, spec in raw.items():
+        if isinstance(spec, dict):
+            defines = tuple(str(d) for d in spec.get("defines", ()))
+            out[str(name)] = (str(spec["exe"]), str(spec["map_file"]), defines)
+        elif isinstance(spec, (list, tuple)) and len(spec) == 3:
+            out[str(name)] = (str(spec[0]), str(spec[1]), tuple(str(d) for d in spec[2]))
+    return out
+
+
+def load_config(root: Path | None = None) -> ProjectConfig:
+    """Load `ProjectConfig` from `root` (or auto-discovered root), optional `pas2bcc.toml`, and env vars."""
+    resolved_root = root.resolve() if root is not None else find_root()
+    raw = _read_toml_section(resolved_root)
+
+    c_root = _as_path(raw, "c_root", Path("src/c"), resolved_root)
+    c_include = _as_path(raw, "c_include", Path("src/c/include"), resolved_root)
+    pas_root = _as_path(raw, "pas_root", Path("src/main"), resolved_root)
+    data_root = _as_path(raw, "data_root", Path("src/data"), resolved_root)
+    work_dir = _as_path(raw, "work_dir", Path("build/c"), resolved_root)
+    stage_dir = _as_path(raw, "stage_dir", Path(".scratch/c-build"), resolved_root)
+    cache_dir = _as_path(raw, "cache_dir", Path(".scratch/convert/listings"), resolved_root)
+    convert_dir = _as_path(raw, "convert_dir", Path(".scratch/convert"), resolved_root)
+    oracle_cache = _as_path(raw, "oracle_cache", Path(".scratch/oracle/oracle.json"), resolved_root)
+    oracle_work = _as_path(raw, "oracle_work", Path(".scratch/oracle"), resolved_root)
+    symbols_path = _as_path(raw, "symbols_path", Path("build/c/symbols.txt"), resolved_root)
+    original_env = os.environ.get("PAS2BCC_ORIGINAL_EXE")
+    original_default = Path(original_env) if original_env else Path("original/holiday.exe")
+    original_exe = _as_path(raw, "original_exe", original_default, resolved_root)
+    status_file = _as_path(raw, "status_file", Path("status.json"), resolved_root)
+    build_script = _as_path(raw, "build_script", Path("build.sh"), resolved_root)
+
+    entry_raw = raw.get("entry_dpr", "HOLIDAY.DPR")
+    entry_dpr = None if entry_raw in (None, "") else str(entry_raw)
+
+    skip_dirs = (
+        frozenset(str(x) for x in raw["skip_dirs"])
+        if isinstance(raw.get("skip_dirs"), (list, tuple, set))
+        else DEFAULT_SKIP_DIRS
+    )
+    excluded_units = (
+        frozenset(str(x).upper() for x in raw["excluded_units"])
+        if isinstance(raw.get("excluded_units"), (list, tuple, set))
+        else DEFAULT_EXCLUDED_UNITS
+    )
+    borland_flags = (
+        tuple(str(x) for x in raw["borland_flags"])
+        if isinstance(raw.get("borland_flags"), (list, tuple))
+        else DEFAULT_BORLAND_FLAGS
+    )
+
+    borland_image = os.environ.get("PAS2BCC_BORLAND_IMAGE", str(raw.get("borland_image", DEFAULT_BORLAND_IMAGE)))
+    watcom_image = os.environ.get("PAS2BCC_WATCOM_IMAGE", str(raw.get("watcom_image", DEFAULT_WATCOM_IMAGE)))
+    delphi_image = os.environ.get("PAS2BCC_DELPHI_IMAGE", str(raw.get("delphi_image", DEFAULT_DELPHI_IMAGE)))
+    compilers = int(raw.get("compilers", 8))
+
+    return ProjectConfig(
+        root=resolved_root,
+        c_root=c_root,
+        c_include=c_include,
+        pas_root=pas_root,
+        data_root=data_root,
+        work_dir=work_dir,
+        stage_dir=stage_dir,
+        cache_dir=cache_dir,
+        convert_dir=convert_dir,
+        oracle_cache=oracle_cache,
+        oracle_work=oracle_work,
+        symbols_path=symbols_path,
+        original_exe=original_exe,
+        status_file=status_file,
+        build_script=build_script,
+        entry_dpr=entry_dpr,
+        targets=_as_targets(raw.get("targets")),
+        editions=_as_editions(raw.get("editions")),
+        skip_dirs=skip_dirs,
+        excluded_units=excluded_units,
+        borland_image=borland_image,
+        watcom_image=watcom_image,
+        delphi_image=delphi_image,
+        borland_flags=borland_flags,
+        compilers=compilers,
+    )

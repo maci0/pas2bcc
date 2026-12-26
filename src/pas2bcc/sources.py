@@ -1,27 +1,16 @@
-"""Where the C lives: src/c/<area>/<name>.c, each naming its Pascal unit on its first line (`/* ANIM.PAS: ... */`)."""
+"""Where the C lives: `<c_root>/<area>/<name>.c`, each naming its Pascal unit on line 1 (`/* ANIM.PAS: ... */`)."""
 
-import os
 import re
 from pathlib import Path
 
-
-def find_root(start: Path | None = None) -> Path | None:
-    """Locate the project root containing `rebrew-project.toml` (or `PAS2BCC_ROOT`)."""
-    env = os.environ.get("PAS2BCC_ROOT")
-    if env:
-        return Path(env).resolve()
-    candidates = [start] if start is not None else [Path.cwd(), Path(__file__).resolve()]
-    for base in candidates:
-        for parent in (base, *base.parents):
-            if (parent / "rebrew-project.toml").is_file():
-                return parent
-    return None
-
+from pas2bcc.config import find_root
 
 ROOT = find_root()
 C_ROOT = (ROOT / "src" / "c") if ROOT is not None else Path("src/c")
 C_INCLUDE = C_ROOT / "include"  # headers shared by every unit; a unit's own header sits beside its .c
 UNIT_MARKER = re.compile(r"/\* (\w+)\.PAS: ")
+
+__all__ = ["C_INCLUDE", "C_ROOT", "ROOT", "UNIT_MARKER", "c_sources", "find_root", "unit_of"]
 
 
 def unit_of(source: Path) -> str:

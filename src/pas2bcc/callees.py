@@ -1,27 +1,22 @@
 """Verify every C object call, data reference and `case` jump table targets the original EXE's exact destination (catches mismatches `--check` masks in spliced routines).
 
-Compares `src/c` SPLICE objects (`c_build.py --check` -> `build/c/*-s.obj`) against original NE relocations (imports included), near displacements, 2-byte DS offsets (minus C displacement), and defined C routine ADDRESSes, requiring one target per name.
+Compares compiled SPLICE objects (`pas2bcc-build --check` -> `<work>/*-s.obj`) against original NE relocations (imports included), near displacements, 2-byte DS offsets (minus C displacement), and defined C routine ADDRESSes, requiring one target per name.
 
-    uv run --frozen python tools/c_build.py --check     # writes build/c/*-s.obj
-    uv run --frozen python tools/cbuild/callees.py
+    pas2bcc-build --check
+    pas2bcc-callees [--root DIR] [--original EXE] [--work DIR] [--symbols FILE]
 """
 
+import argparse
 import bisect
 import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-from pas2bcc.sources import c_sources, find_root  # noqa: E402
-
-ROOT = find_root()
-if ROOT is not None:
-    sys.path.insert(0, str(ROOT / "tools"))
-
-from pas2bcc.omf import LEADING, SEGMENT_TARGET, detached_tables, fixup_targets, read_omf, table_places  # noqa: E402
-from decompile import ORIGINAL  # noqa: E402
-from rebrew.formats.ne_analysis import NeImage  # noqa: E402
-from rebrew.formats.ne_relocations import TARGET_MASK, read_segment_fixups  # noqa: E402
+from pas2bcc.config import load_config
+from pas2bcc.ne import load_ne_image, ne_relocations
+from pas2bcc.omf import LEADING, SEGMENT_TARGET, detached_tables, fixup_targets, read_omf, table_places
+from pas2bcc.sources import c_sources
 
 LOCATION_SEGMENT = 2
 POINTER_PAIR = 8  # bytes after an offset fixup in which its selector fixup belongs to the same pointer
@@ -29,11 +24,18 @@ C_ADDRESS = re.compile(r"/\* ADDRESS: MAIN (0x[0-9a-fA-F]+) \*/")
 FAR_CALL = 0x9A
 SOURCE_SELECTOR, SOURCE_FAR_POINTER = 2, 3
 NEAR_CALL, LOCATION_OFFSET, LOCATION_FAR_POINTER = 0xE8, 1, 3
-SYMBOLS = (ROOT / "build" / "c" / "symbols.txt") if ROOT is not None else Path("build/c/symbols.txt")
 
 
-def main() -> int:
-    image = NeImage(ORIGINAL)
+def verify_callees(
+    *,
+    original_exe: Path,
+    c_root: Path,
+    work_dir: Path,
+    symbols_path: Path,
+) -> int:
+    """Verify compiled SPLICE object relocations and jump tables against `original_exe`."""
+    TARGET_MASK, read_segment_fixups, _ = ne_relocations()
+    image = load_ne_image(original_exe)
     calls: dict[tuple[int, int], tuple[int, int, int]] = {}  # (1-based segment, call site) -> (kind, a, b)
     relocated: dict[int, set[int]] = defaultdict(set)  # 1-based segment -> fixed-up locations
     selectors: dict[tuple[int, int], int] = {}  # (1-based segment, site) -> segment a selector fixup names
@@ -54,10 +56,10 @@ def main() -> int:
     seen: dict[str, dict[tuple[int, int, int], list[str]]] = defaultdict(lambda: defaultdict(list))
     defined: dict[str, tuple[int, int, int]] = {}
     unresolved = relocation_mismatches = table_mismatches = compared = 0
-    for unit, source in c_sources().items():
-        obj = ROOT / "build" / "c" / f"{unit.lower()}-s.obj"
+    for unit, source in c_sources(c_root).items():
+        obj = work_dir / f"{unit.lower()}-s.obj"
         if not obj.is_file():
-            raise SystemExit(f"{obj.name} missing: run tools/c_build.py --check first")
+            raise SystemExit(f"{obj.name} missing: run pas2bcc-build --check first")
         addresses = [int(a, 16) for a in C_ADDRESS.findall(source.read_text(encoding="latin-1"))]
         routines = sorted(read_omf(obj, leading=True).items(), key=lambda kv: kv[1][2])
         if routines[0][0] == LEADING:
@@ -154,13 +156,30 @@ def main() -> int:
         print(f"alias {('', 'import ', 'import name ', 'DS:')[kind]}{a:04X}:{b:04X}: {', '.join(sorted(names))}")
     print(f"{len(aliases)} targets reached under more than one name")
     if not conflicts:  # the link step's name -> target table: kind (0 internal, 1/2 import, 3 DS offset), a, b
-        SYMBOLS.write_text("".join(f"{callee} {kind} {a:#x} {b:#x}\n" for callee, targets in sorted(seen.items())
-                                   for kind, a, b in targets), encoding="latin-1")
+        symbols_path.write_text("".join(f"{callee} {kind} {a:#x} {b:#x}\n" for callee, targets in sorted(seen.items())
+                                        for kind, a, b in targets), encoding="latin-1")
     print(f"{len(seen)} callee names, {sum(len(t) for t in seen.values())} targets, "
           f"{conflicts} conflicts, {unresolved} far-call sites without a relocation")
     print(f"{relocation_mismatches} routines whose relocated sites differ from the original ({compared} original relocations compared)")
     print(f"{table_mismatches} jump table words that differ from the original")
     return 1 if conflicts or relocation_mismatches or table_mismatches else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, help="project root directory")
+    parser.add_argument("--original", type=Path, help="reference NE executable")
+    parser.add_argument("--c-root", type=Path, help="directory containing C source files")
+    parser.add_argument("--work", type=Path, help="directory containing compiled *-s.obj files")
+    parser.add_argument("--symbols", type=Path, help="output path for symbols.txt")
+    args = parser.parse_args(argv)
+    cfg = load_config(args.root)
+    return verify_callees(
+        original_exe=args.original or cfg.original_exe,
+        c_root=args.c_root or cfg.c_root,
+        work_dir=args.work or cfg.work_dir,
+        symbols_path=args.symbols or cfg.symbols_path,
+    )
 
 
 if __name__ == "__main__":
