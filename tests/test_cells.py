@@ -128,3 +128,13 @@ def test_the_index_comes_first_in_a_table_of_an_enclosing_routine():
     out = spell_cells(f"{head}void G(int A, uint16_t Enclosing)\n{{\n    A = NAMES(Enclosing)[A];\n    A = NAMES(Enclosing)[2];\n}}\n")
     assert "A = (*(uint8_t *)(_AX = (A) * sizeof(uint8_t), (uint8_t *)(NAMES(Enclosing)) + _AX));" in out
     assert "A = NAMES(Enclosing)[2];" in out
+
+
+def test_tagged_struct_keeps_struct_keyword_in_far_cell():
+    text = (
+        "struct TItem { uint16_t Val; };\n"
+        "extern struct TItem (*NEAR Items)[8];\n"
+        "uint16_t F(uint16_t Row, uint16_t Col) { return Items[Row][Col].Val; }\n"
+    )
+    out = spell_cells(text)
+    assert "FAR_CELL(struct TItem, Items, Row, Col, _DX).Val" in out

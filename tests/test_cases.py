@@ -101,3 +101,19 @@ def test_an_edition_decides_joined_conditions():
     assert german.split() == "B D #if X > 1 E #endif".split()
     assert hd.split() == "#if defined(SPLICE) && defined(HD) A #else B #endif #if X > 1 E #endif".split()  # SPLICE is the compiler's
     assert german.count("\n") == hd.count("\n") == text.count("\n")
+
+
+def test_tagged_struct_and_comma_cast_selector_widths():
+    text = (
+        "struct TFrame { union { struct { uint8_t act; } act; uint8_t Size[4]; } v; };\n"
+        "extern struct TFrame (*NEAR Table)[4];\n"
+        "void F(uint16_t I, uint16_t J) {\n"
+        "  switch ((_DX = J * 4, *(struct TFrame *)((uint8_t *)Table[I] + _DX)).v.act.act) {\n"
+        "    case 1: break;\n"
+        "    case 2: break;\n"
+        "  }\n"
+        "}\n"
+    )
+    out = spell_cases(text)
+    assert "_AL = (_DX = J * 4, *(struct TFrame *)((uint8_t *)Table[I] + _DX)).v.act.act;" in out
+    assert "if (_AL == 1)" in out

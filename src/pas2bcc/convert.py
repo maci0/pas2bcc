@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
                               + "\n".join(bodies.values()), encoding="latin-1")
             try:
                 return read_omf(compile_unit(root, source, stem.lower(), work, ("SPLICE",), work_dir / "listings", config=cfg))
-            except SystemExit as e:
+            except (SystemExit, ValueError) as e:
                 rejected = {n for line in str(e).splitlines() if "rror" in line or "FRAME" in line
                             for n in re.findall(r"\bCV\d+_\d+\b", line)} & set(bodies)
                 if not rejected or len(rejected) == len(bodies):

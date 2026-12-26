@@ -63,6 +63,10 @@ def free_register(row: str, wide: bool, at: int, types: Types) -> str:
     return next(x for x in ("_DX", "_CX", "_SI") if x not in used)
 
 
+def _ctype_name(kind: str, types: Types) -> str:
+    return f"struct {kind}" if kind in types.struct_tags else kind
+
+
 def near_cell(base: str, row: str, column: str, at: int, types: Types) -> str | None:
     """A cell of a table in the data segment."""
     first = "0"
@@ -77,7 +81,7 @@ def near_cell(base: str, row: str, column: str, at: int, types: Types) -> str | 
         return None  # DI takes the row
     if offset := re.search(r" - (\w+)$", column.rstrip()):
         column, first = column[:offset.start()], offset[1]
-    return f"NEAR_CELL({kind}, {base}, {row}, {column}, {first})"
+    return f"NEAR_CELL({_ctype_name(kind, types)}, {base}, {row}, {column}, {first})"
 
 
 def outer_cell(base: str, index: str, at: int, types: Types) -> str | None:
@@ -107,9 +111,10 @@ def member_cell(base: str, row: str, column: str, at: int, types: Types) -> str 
     if offset := re.search(r" - (\w+)$", column.rstrip()):
         column, first = column[:offset.start()], f"[-{offset[1]}]"
     if subscripts(cell, types.values):  # the record's own address needs AX
-        new = f"({kind} *)(_CX = ({column}) * sizeof({kind}), _DX = ({row}) * sizeof(({base})[0]), (uint8_t *)({base}) + _DX + _CX)"
+        ctype = _ctype_name(kind, types)
+        new = f"({ctype} *)(_CX = ({column}) * sizeof({ctype}), _DX = ({row}) * sizeof(({base})[0]), (uint8_t *)({base}) + _DX + _CX)"
         return f"({new}){first}" if first else f"(*{new})"
-    new = f"FAR_CELL({kind}, {base}, {row}, {column}, {free_register(row, False, at, types)})"
+    new = f"FAR_CELL({_ctype_name(kind, types)}, {base}, {row}, {column}, {free_register(row, False, at, types)})"
     return f"(&{new}){first}" if first else new
 
 
@@ -150,13 +155,14 @@ def spell_cells(text: str) -> str:
             continue
         fixed_row, constant = (any(is_constant(bare(types.expanded(*use)), types.values) for use in types.uses(x, first)) for x in (row, column))
         fields = "".join(re.findall(r"^(?:\.\w+)*", blank[after:]))
+        cell_type = _ctype_name(cell, types)
         if len(indexes) == 3 and constant:
-            new = f"(({cell} *)(_DX = ({row}) * sizeof(({base})[0][0]), (uint8_t *)({base})[{indexes[0]}] + _DX)){gap}[{column}]"
+            new = f"(({cell_type} *)(_DX = ({row}) * sizeof(({base})[0][0]), (uint8_t *)({base})[{indexes[0]}] + _DX)){gap}[{column}]"
         elif len(indexes) == 3:
             lower = re.search(r" - (\w+)$", row.rstrip())  # the row counts from there: part of the displacement
-            new = f"FAR_CELL3({cell}, {base}, {indexes[0]}, {row[:lower.start()] if lower else row},{gap or ' '}{column})"
+            new = f"FAR_CELL3({cell_type}, {base}, {indexes[0]}, {row[:lower.start()] if lower else row},{gap or ' '}{column})"
             if lower:
-                new = f"(&{new})[-(int)({lower[1]} * sizeof(({base})[0][0]) / sizeof({cell}))]"
+                new = f"(&{new})[-(int)({lower[1]} * sizeof(({base})[0][0]) / sizeof({cell_type}))]"
         elif WIDTHS.get(cell) == "_AL":
             if constant or DIVISION.search(row):
                 continue
@@ -170,7 +176,7 @@ def spell_cells(text: str) -> str:
                 continue
             stored = re.match(r"\s*=(?!=)\s*([^;]*)", blank[after + len(fields):])
             wide = wide or stored is not None and types.of(f"{actual}[0][0]{fields}", at) == "int32_t" and not is_constant(stored[1], types.values)
-            new = f"FAR_CELL({cell}, {base}, {row},{gap or ' '}{column}, {free_register(row, wide, first, types)})"
+            new = f"FAR_CELL({cell_type}, {base}, {row},{gap or ' '}{column}, {free_register(row, wide, first, types)})"
         text, blank = text[:start] + new + text[after:], blank[:start] + masked(new) + blank[after:]
         end = start + new.index(base) + len(base)
     return text

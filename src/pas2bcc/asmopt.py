@@ -5062,8 +5062,14 @@ def pretested_loops(lines: list[str]) -> list[str]:
         STATEMENT_LABELS.update({test, leave, turn})
         statements = [f"{body}:"] * bool(early) + [named.sub(turn, x) if parse(x) else x for x in out[i + 2:at]] \
             + [f"{turn}:"] * any(n > i for n in others)
-        out[i:end + (3 if far else 1)] = [*store, f"{test}:", *condition[len(store):], f"\t{jump if far else INVERSE[jump]}\t{leave}",
-                                          *statements, *store, f"\tjmp\t{test}", f"{leave}:"]
+        far_target = parse(out[end])[1][0].split()[-1] if far else None
+        keep_target = far_target is not None and any(
+            n != end and parse(x) and re.search(rf"{re.escape(far_target)}(?![\w@])", x) for n, x in enumerate(out)
+        )
+        out[i:end + (2 if keep_target else 3 if far else 1)] = [
+            *store, f"{test}:", *condition[len(store):], f"\t{jump if far else INVERSE[jump]}\t{leave}",
+            *statements, *store, f"\tjmp\t{test}", f"{leave}:",
+        ]
         i += len(store) + 1
     return out
 

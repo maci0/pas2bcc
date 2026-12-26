@@ -56,8 +56,11 @@ BUILTINS = {
     "pchar": Type("pointer", 4, target=CHAR, name="PChar"), "string": STRING,
     "real": builtin("real", 6, name="Real"), "single": builtin("real", 4, name="Single"),
     "double": builtin("real", 8, name="Double"), "extended": builtin("real", 10, name="Extended"),
-    "comp": builtin("real", 8, name="Comp"), "text": Type("file", 256, name="Text"),
-    # WinTypes handles and VCL scalars the tree uses without declaring
+    "comp": builtin("real", 8, name="Comp"), "tdatetime": builtin("real", 8, name="TDateTime"),
+    "text": Type("file", 256, name="Text"), "shortstring": STRING, "ansistring": STRING,
+    # WinTypes/Win32 handles and VCL scalars the tree uses without declaring
+    "dword": builtin("int", 4, False, "DWORD"), "longword": builtin("int", 4, False, "LongWord"),
+    "tcolorref": builtin("int", 4, False, "TColorRef"), "hresult": LONGINT,
     "thandle": WORD, "hwnd": WORD, "hdc": WORD, "hbitmap": WORD, "hpalette": WORD, "hbrush": WORD,
     "hpen": WORD, "hfont": WORD, "hrgn": WORD, "hmenu": WORD, "hicon": WORD, "hcursor": WORD,
     "hinstance": WORD, "hglobal": WORD, "hmetafile": WORD, "bool": WORD, "uint": WORD,
@@ -67,6 +70,18 @@ BUILTINS = {
     "tpoint": Type("record", 4, name="TPoint", fields={"x": (0, INTEGER), "y": (2, INTEGER)}),
     "trect": Type("record", 8, name="TRect", fields={"left": (0, INTEGER), "top": (2, INTEGER),
                                                   "right": (4, INTEGER), "bottom": (6, INTEGER)}),
+    "tmethod": Type("record", 8, name="TMethod", fields={"code": (0, POINTER), "data": (4, POINTER)}),
+}
+BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
+    "mbleft": (0, BUILTINS["tmousebutton"]),
+    "mbright": (1, BUILTINS["tmousebutton"]),
+    "mbmiddle": (2, BUILTINS["tmousebutton"]),
+    "ssshift": (0, BYTE), "ssalt": (1, BYTE), "ssctrl": (2, BYTE),
+    "ssleft": (3, BYTE), "ssright": (4, BYTE), "ssmiddle": (5, BYTE), "ssdouble": (6, BYTE),
+    "canone": (0, BUILTINS["tcloseaction"]), "cahide": (1, BUILTINS["tcloseaction"]),
+    "cafree": (2, BUILTINS["tcloseaction"]), "caminimize": (3, BUILTINS["tcloseaction"]),
+    "mrnone": (0, WORD), "mrok": (1, WORD), "mrcancel": (2, WORD), "mrabort": (3, WORD),
+    "mrretry": (4, WORD), "mrignore": (5, WORD), "mryes": (6, WORD), "mrno": (7, WORD), "mrall": (8, WORD),
 }
 EXTERNAL_CLASS_SIZE = 4  # a class variable is a far pointer
 
@@ -364,15 +379,27 @@ class Program:
             s = self.public[node[1][1].lower()].get(node[2].lower())
             return self.fold(s.unit, s.value, self.scopes[s.unit]) if s is not None and s.kind == "const" else None
         if kind == "name":
-            s = scope.get(node[1].lower()) or self.find_public(unit, node[1].lower())
+            key = node[1].lower()
+            s = scope.get(key) or self.find_public(unit, key)
             if s is not None and s.kind == "const":
                 return self.fold(s.unit, s.value, self.scopes[s.unit])
-            return {"true": 1, "false": 0, "maxint": 32767, "maxlongint": 2147483647}.get(node[1].lower())
+            if key in BUILTIN_CONSTS:
+                return BUILTIN_CONSTS[key][0]
+            return {"true": 1, "false": 0, "maxint": 32767, "maxlongint": 2147483647}.get(key)
         if kind == "un":
             v = self.fold(unit, node[2], scope)
-            return None if v is None else -v if node[1] == "-" else ~v if isinstance(v, int) else None
+            if v is None:
+                return None
+            if node[1] == "-" and isinstance(v, (int, float)):
+                return -v
+            return ~v if isinstance(v, int) else None
         if kind == "bin":
             a, b = self.fold(unit, node[2], scope), self.fold(unit, node[3], scope)
+            if isinstance(a, (int, float)) and isinstance(b, (int, float)) and (isinstance(a, float) or isinstance(b, float) or node[1] == "/"):
+                if node[1] == "/":
+                    return (a / b) if b else None
+                fops = {"+": a + b, "-": a - b, "*": a * b}
+                return fops.get(node[1])
             if not isinstance(a, int) or not isinstance(b, int):
                 return None
             ops = {"+": a + b, "-": a - b, "*": a * b, "div": int(a / b) if b else None, "mod": a % b if b else None,
@@ -382,11 +409,56 @@ class Program:
             fn = node[1][1].lower()
             if fn in ("ord", "chr", "byte", "word", "integer", "longint") and len(node[2]) == 1:
                 return self.fold(unit, node[2][0], scope)
-            if fn == "sizeof":
+            if fn == "sizeof" and len(node[2]) == 1:
                 arg = node[2][0]
                 if arg[0] == "name":
+                    key = arg[1].lower()
+                    s = scope.get(key) or self.find_public(unit, key)
+                    if s is not None and s.type is not None and s.type.size > 0:
+                        return s.type.size
                     return self.named(unit, arg[1], scope).size
+                if arg[0] == "field" and arg[1][0] == "name" and arg[1][1].lower() in self.public:
+                    s = self.public[arg[1][1].lower()].get(arg[2].lower())
+                    if s is not None and s.type is not None and s.type.size > 0:
+                        return s.type.size
+            if fn in ("low", "high") and len(node[2]) == 1:
+                arg = node[2][0]
+                t = None
+                if arg[0] == "name":
+                    key = arg[1].lower()
+                    s = scope.get(key) or self.find_public(unit, key)
+                    t = s.type if s is not None and s.type is not None else BUILTINS.get(key)
+                elif arg[0] == "field" and arg[1][0] == "name" and arg[1][1].lower() in self.public:
+                    s = self.public[arg[1][1].lower()].get(arg[2].lower())
+                    t = s.type if s is not None else None
+                if t is not None:
+                    b = type_bounds(t)
+                    if b is not None:
+                        return b[0] if fn == "low" else b[1]
         return None
+
+
+def type_bounds(t: Type) -> tuple[int, int] | None:
+    """Return `(lo, hi)` for ordinal, fixed array, or string types, or `None` when unbounded."""
+    if t.kind == "enum":
+        return t.lo, t.hi
+    if t.kind == "bool":
+        return 0, 1
+    if t.kind == "char":
+        return 0, 255
+    if t.kind == "int":
+        if t.hi != 0 or t.lo != 0:
+            return t.lo, t.hi
+        return {
+            (1, False): (0, 255), (1, True): (-128, 127),
+            (2, False): (0, 65535), (2, True): (-32768, 32767),
+            (4, False): (0, 0xFFFFFFFF), (4, True): (-2147483648, 2147483647),
+        }.get((t.size, t.signed))
+    if t.kind == "array" and t.size > 0:
+        return t.lo, t.hi
+    if t.kind == "string":
+        return 0, t.hi
+    return None
 
 
 def routine_scope(program: Program, unit: str, routine: Routine) -> dict[str, Symbol]:

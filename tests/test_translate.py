@@ -351,3 +351,216 @@ def test_parse_malformed_inputs_raise_parse_error() -> None:
         parse("unit X; interface")
     with pytest.raises(ParseError, match="expected string path"):
         parse("program P; uses A in ; begin end.")
+
+
+def _translate_unit(tmp_path: Path, sources: dict[str, str], unit: str, routine_name: str):
+    for fname, content in sources.items():
+        (tmp_path / fname).write_text(content, encoding="latin-1")
+    p = Program(tmp_path)
+    out = Output()
+    r = next(d for d in p.units[unit].implementation if isinstance(d, Routine) and d.header.name == routine_name)
+    tr = Translator(p, unit, r, out, lambda _s: True)
+    return tr.translate(), out
+
+
+def test_sets_intrinsics_and_builtin_consts(tmp_path: Path) -> None:
+    text, out = _translate_unit(tmp_path, {"SETDEMO.PAS": """unit SetDemo;
+interface
+type
+  TSmall = set of 0..7;
+  TWide = set of 0..15;
+  TColor = (cRed, cGreen, cBlue);
+var
+  S1: TSmall;
+  S2: TWide;
+  K: Byte;
+  L: LongInt;
+  D: Double;
+  P: Pointer;
+procedure Demo(Btn: TMouseButton; out Flag: Boolean; Shift: TShiftState = []);
+implementation
+procedure Demo(Btn: TMouseButton; out Flag: Boolean; Shift: TShiftState = []);
+begin
+  S1 := [0, 2, 4..5];
+  S1 := S1 + [1];
+  S1 := S1 - [2];
+  Flag := (Btn = mbLeft) and (K in S1) and not (K in S2) and (K in [1, 3..5]) and Odd(K);
+  Include(S1, 3);
+  Exclude(S1, 0);
+  L := Abs(L) + Round(D / 2.0) + SizeOf(S2) + Low(TColor) + High(TColor);
+  K := Lo(Swap(Word(K))) + Hi(Word(K)) + Ord(Chr(Succ(Pred(K))));
+  Flag := Assigned(P) and (P <> Ptr(1, 2));
+end;
+end.
+"""}, "setdemo", "Demo")
+    assert "uint8_t *Flag" in text
+    assert "S1 = 0x35;" in text
+    assert "S1 = S1 | 2;" in text
+    assert "S1 = S1 & ~4;" in text
+    assert "((_CL = K, _CL) < 8 && (_AL = 1, _AL <<= _CL, S1 & _AL))" in text
+    assert "!((_CL = K, _CL) < 16 && (_AX = 1, _AX <<= _CL, S2 & _AX))" in text
+    assert "(K == 1 || (K >= 3 && K <= 5))" in text
+    assert "(K & 1)" in text
+    assert "LONG_ABS(L)" in text and "LONG_ABS" in out.externs
+    assert "((int32_t)(D / 2.0))" in text
+    assert "0x2" in text
+    assert "(S1 |= (uint8_t)(1 << 3));" in text
+    assert "(S1 &= ~(uint8_t)(1 << 0));" in text
+    assert "(P != 0)" in text
+
+
+def test_file_io_strings_try_and_loops(tmp_path: Path) -> None:
+    text, out = _translate_unit(tmp_path, {"IODEMO.PAS": """unit IoDemo;
+interface
+var
+  F: file;
+  T: Text;
+  S: string;
+  P: Pointer;
+  X: Integer;
+procedure Run(var Buf; Count: Word);
+procedure CallRun;
+implementation
+procedure Run(var Buf; Count: Word);
+var
+  I: Integer;
+begin
+  FillChar(Buf, Count, 0);
+  Move(P^, Buf, Count);
+  AssignFile(F, 'a.bin');
+  Reset(F, 1);
+  BlockRead(F, P^, Count);
+  Seek(F, FileSize(F));
+  CloseFile(F);
+  Assign(T, 'a.txt');
+  Reset(T);
+  ReadLn(T, S);
+  Read(T, X);
+  Close(T);
+  if (S = 'ok') and (Copy(S, 1, 2) <> 'no') and FileExists(S) then
+  begin
+    Delete(S, 1, 1);
+    Insert('x', S, 1);
+    X := StrToInt(IntToStr(Pos('x', S))) + IOResult;
+  end;
+  try
+    for I := 1 to 10 do
+    begin
+      if I = 3 then Continue;
+      if I = 5 then Break;
+    end;
+  finally
+    Randomize;
+    Halt(0);
+  end;
+end;
+procedure CallRun;
+begin
+  Run(P^, 4);
+end;
+end.
+"""}, "iodemo", "Run")
+    assert "FillChar(Buf, Count, 0);" in text
+    assert "Move(P, Buf, Count);" in text
+    assert "AssignFile(F, CODE_TEXT(\"a.bin\"));" in text
+    assert "ResetFile(F, 1);" in text
+    assert "BlockRead(F, P, Count, 0);" in text
+    assert "SeekFile(F, FileSize(F));" in text
+    assert "CloseFile(F);" in text
+    assert "AssignText(T, CODE_TEXT(\"a.txt\"));" in text
+    assert "ResetText(T);" in text
+    assert "ReadLnEnd((ReadString(T, S, 255), T));" in text
+    assert "ReadEnd((X = ReadInteger(T), T));" in text
+    assert "CloseText(T);" in text
+    assert "PStrDiffer(S, CODE_TEXT(\"ok\")) == 0" in text
+    assert "SysCopy(Temp" in text and "SysDelete(S, 1, 1);" in text and "SysInsert(" in text
+    assert "TryEnter();" in text and "TryFinally();" in text and "TryEnd();" in text
+    assert "goto next1;" in text and "goto out1;" in text and "out1: ;" in text
+    assert "Randomize();" in text and "SysHalt()" in text
+    assert "PStrDiffer" in out.externs and "FileExists" in out.externs
+
+    call_text, _ = _translate_unit(tmp_path, {"IODEMO.PAS": (tmp_path / "IODEMO.PAS").read_text(encoding="latin-1")}, "iodemo", "CallRun")
+    assert "Run(P, 4);" in call_text
+
+
+def test_records_casts_methods_procs_and_scoping(tmp_path: Path) -> None:
+    sources = {
+        "TYPES.PAS": """unit Types;
+interface
+type
+  TBase = object
+    Text: Integer;
+    procedure Draw(V: Integer);
+    procedure Refresh;
+  end;
+  TChild = object(TBase)
+    procedure Draw(V: Integer);
+  end;
+  TProc = procedure(X: Integer);
+var
+  Anon: record
+    A, B: Word;
+  end;
+implementation
+procedure TBase.Draw(V: Integer); begin Text := V; end;
+procedure TBase.Refresh; begin Text := 0; end;
+procedure TChild.Draw(V: Integer);
+begin
+  inherited Draw(V);
+  Refresh;
+  Text := V + 1;
+end;
+end.
+""",
+        "USE.PAS": """unit Use;
+interface
+uses Types;
+procedure Worker(X: Integer);
+procedure Invoke(Cb: TProc; Pt: TPoint; Raw: LongInt; Sel: LongInt; Defaulted: Integer = 7);
+procedure Caller;
+implementation
+const
+  Factor = 2.5;
+  LabelText = 'hi';
+procedure Worker(X: Integer); begin end;
+procedure Invoke(Cb: TProc; Pt: TPoint; Raw: LongInt; Sel: LongInt; Defaulted: Integer = 7);
+const
+  Table: array[0..2] of Byte = (1, 2, 3);
+var
+  Sz: Word;
+  P: Pointer;
+begin
+  Sz := SizeOf(Types.TBase) + Anon.A + Table[0] + Defaulted;
+  TPoint(Raw).X := Pt.Y;
+  P := Pointer(Raw);
+  case Sel of
+    0..100: Sz := Round(Factor);
+  end;
+  Cb := Worker;
+  P := @Worker;
+end;
+procedure Caller;
+var
+  Pt: TPoint;
+begin
+  Invoke(Worker, Pt, 0, 1);
+end;
+end.
+""",
+    }
+    child_text, _ = _translate_unit(tmp_path, sources, "types", "TChild.Draw")
+    assert "TBase__Draw(V, Self);" in child_text
+    assert "TBase__Refresh(Self);" in child_text
+    assert "Self.text = V + 1;" in child_text
+
+    invoke_text, invoke_out = _translate_unit(tmp_path, sources, "use", "Invoke")
+    assert "static uint8_t Table[3] = { 1, 2, 3 };" in invoke_text
+    assert "struct TPoint Pt" in invoke_text
+    assert "(*(struct TPoint *)(&Raw)).x = Pt.y;" in invoke_text
+    assert "if ((Sel >= 0 && Sel <= 0x64))" in invoke_text
+    assert "Cb = (void *)Worker;" in invoke_text
+    assert "P = (void *)Worker;" in invoke_text
+    assert "AnonRec" in invoke_out.structs
+
+    caller_text, _ = _translate_unit(tmp_path, sources, "use", "Caller")
+    assert "Invoke((void *)Worker, Pt, 0, 1, 7);" in caller_text

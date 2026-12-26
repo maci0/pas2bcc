@@ -81,6 +81,7 @@ class Types:
         self.code = code
         self.values = {m[1]: m[2].strip() for m in re.finditer(r"^#define (\w+) +([^\n]*[^\\\n])$", masked_comments(text), re.M)}
         self.structs: dict[str, dict[str, str]] = {}
+        self.struct_tags: set[str] = set()
         self.globals: dict[str, str] = {}
         self.pointers: set[str] = set()
         self.levels: dict[str, int] = {}  # how many subscripts a name takes to reach its type
@@ -118,6 +119,7 @@ class Types:
                             self.rows[name] = kind, row[1].count("[")
                         if name not in WIDTHS:
                             self.structs[name] = self.structs.get(kind, {"": kind})
+                            self.struct_tags.discard(name)
                 else:
                     self.globals.update(found)
                 at = end + 1
@@ -162,12 +164,16 @@ class Types:
         at = 0
         while m := re.compile(r"[;{}]").search(body, at):
             head = body[at:m.start()]
-            if m[0] == "{" and re.search(r"\b(?:struct|union)\b[\s\w]*$", head):
+            if m[0] == "{" and (tag := re.search(r"\b(struct|union)\s*(\w*)\s*$", head)):
                 end = closing(body, m.start())
                 stop = body.index(";", end)
                 kind = f"struct {len(self.structs)}"
                 self.structs[kind] = {}
                 self.structs[kind] = self.members(body[m.start() + 1:end])
+                if tag[2]:
+                    self.structs[tag[2]] = self.structs[kind]
+                    if tag[1] == "struct":
+                        self.struct_tags.add(tag[2])
                 found.update(self.declared(f"X{kind[7:]} {body[end + 1:stop]}"))
                 found = {k: kind if v == f"X{kind[7:]}" else v for k, v in found.items()}
                 at = stop + 1
@@ -182,7 +188,7 @@ class Types:
         e = expression.strip()
         while e.startswith("(") and closing(e, 0) == len(e) - 1:
             e = e[1:-1].strip()
-        if m := re.match(r"\(\s*(?:const\s+)?(\w+)(?:[\s*]|NEAR|FAR|\(\*\)|\[[^\]]*\])*\)\s*(?=[\w(*&])", e):
+        if m := re.match(r"\(\s*(?:const\s+)?(?:(?:struct|union)\s+)?(\w+)(?:[\s*]|NEAR|FAR|\(\*\)|\[[^\]]*\])*\)\s*(?=[\w(*&])", e):
             if m[1] in WIDTHS or m[1] in self.structs or m[1] in ("int32_t", "uint32_t"):
                 return m[1]
         if e[:1] in ("*", "&"):
@@ -193,6 +199,9 @@ class Types:
         if e.startswith("("):
             end = closing(e, 0) + 1
             inner = e[1:end - 1]
+            comma = outer(inner).rfind(",")
+            if comma >= 0:
+                inner = inner[comma + 1:]
             offset = re.search(r" [-+] ", outer(inner))  # a pointer and a number
             kind = self.of(inner[:offset.start()] if offset else inner, at)
         elif base:

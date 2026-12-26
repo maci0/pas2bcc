@@ -1428,3 +1428,14 @@ def test_exception_frames() -> None:
     assert body == frame + code("jmp AFTER1@R; HANDLER1@R:; call far ptr G; call far ptr DONEEXCEPT; AFTER1@R:; ret ")
     with pytest.raises(ValueError, match="without END_TRY"):
         asmopt.try_frames(code("call far ptr TRYENTER; ret "), "R")
+
+
+def test_pretested_loops_keeps_shared_exit_label() -> None:
+    lines = code(
+        "cmp ax,word ptr [bp-6]; jle short @1@114; jmp short @1@338; "
+        "@1@114:; jmp short @1@170; @1@142:; inc word ptr [bp-4]; @1@170:; "
+        "mov ax,word ptr [bp-4]; cmp ax,word ptr [bp-6]; je short @1@338; jmp short @1@142; @1@338:; ret "
+    )
+    out = asmopt.pretested_loops(lines)
+    assert "@1@338:" in out
+    assert "@1@170o:" in out
