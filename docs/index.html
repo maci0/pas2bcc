@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pas2bcc — Byte-Identical Pascal to Borland C++</title>
+  <meta name="description" content="Convert Turbo/Borland Pascal and Delphi 1 source into C89 that compiles through Borland C++ 3.1 to byte-identical 16-bit OMF output.">
+  <style>
+    :root {
+      --bg: #0f1216;
+      --surface: #171b22;
+      --border: #28303d;
+      --text: #e6ebf2;
+      --muted: #98a4b5;
+      --accent: #5ab0ff;
+      --accent-soft: rgba(90, 176, 255, 0.14);
+      --ok: #46c98e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --border: #d8dee6;
+        --text: #1b222c;
+        --muted: #586475;
+        --accent: #0969da;
+        --accent-soft: rgba(9, 105, 218, 0.08);
+        --ok: #1a7f37;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 3rem 1.25rem 4rem;
+    }
+    header {
+      margin-bottom: 2.5rem;
+    }
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--border);
+      margin-bottom: 0.9rem;
+    }
+    h1 {
+      font-family: var(--mono);
+      font-size: clamp(2.2rem, 5vw, 3.2rem);
+      margin: 0 0 0.6rem;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 1.15rem;
+      color: var(--muted);
+      margin: 0 0 1.5rem;
+      max-width: 68ch;
+    }
+    .actions {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-block;
+      padding: 0.55rem 1rem;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--surface);
+    }
+    .btn.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+    }
+    h2 {
+      font-size: 1.35rem;
+      margin: 2.25rem 0 0.85rem;
+      padding-bottom: 0.35rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.85rem;
+      margin-top: 1rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+    }
+    .card h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.98rem;
+      font-family: var(--mono);
+      color: var(--accent);
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.92rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.65rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr:last-child td { border-bottom: none; }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="badge">Turbo/Borland Pascal &amp; Delphi 1 → Borland C++ 3.1</div>
+      <h1>pas2bcc</h1>
+      <p class="lead">
+        A byte-identical Pascal-to-C converter and 16-bit OMF lowering pipeline.
+        Translates Pascal routines into readable C89, compiles them with Borland C++ 3.1,
+        rewrites the generated assembly to match Borland Pascal / Delphi 1 codegen,
+        and links verified OMF objects back into the original binary.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/maci0/pas2bcc">View on GitHub</a>
+        <a class="btn" href="https://github.com/maci0/holidaydecomp">Origin: holidaydecomp</a>
+      </div>
+    </header>
+
+    <section>
+      <h2>Pipeline</h2>
+      <div class="pipeline">
+        <div class="card">
+          <h3>1. Parse &amp; Analyze</h3>
+          <p><code>pascal.py</code> and <code>sema.py</code> lex, parse, and type-check Pascal units, records, ranges, sets, and routines.</p>
+        </div>
+        <div class="card">
+          <h3>2. Translate to C89</h3>
+          <p><code>translate.py</code> and <code>convert.py</code> emit C89 source and search spelling variants against the original binary.</p>
+        </div>
+        <div class="card">
+          <h3>3. C Lowering Passes</h3>
+          <p><code>loops</code>, <code>cases</code>, <code>results</code>, <code>arms</code>, <code>locals</code>, <code>stores</code>, <code>operands</code>, <code>sums</code>, <code>based</code>, <code>objects</code>, <code>cells</code>.</p>
+        </div>
+        <div class="card">
+          <h3>4. ASM &amp; OMF Match</h3>
+          <p><code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, and <code>link.py</code> assemble and patch 16-bit OMF objects.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Quick Start</h2>
+      <pre><code>git clone https://github.com/maci0/pas2bcc.git
+cd pas2bcc
+pip install -e ".[dev]"
+pytest</code></pre>
+      <p>
+        For NE binary inspection and relocation comparison, install the optional
+        <code>rebrew</code> extra: <code>pip install -e ".[rebrew,dev]"</code>.
+      </p>
+    </section>
+
+    <section>
+      <h2>Modules</h2>
+      <table>
+        <thead>
+          <tr><th>Module</th><th>Role</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>pascal.py</code>, <code>sema.py</code></td><td>Pascal lexer, parser, AST, and semantic analysis</td></tr>
+          <tr><td><code>translate.py</code>, <code>convert.py</code></td><td>Pascal → C89 translator and variant-searching driver</td></tr>
+          <tr><td><code>asmopt.py</code></td><td>Peephole assembly optimizer matching Borland Pascal / Delphi 1 codegen</td></tr>
+          <tr><td><code>c_build.py</code></td><td>End-to-end build, header inlining, compile, optimize, assemble, and link driver</td></tr>
+          <tr><td><code>delphify.py</code>, <code>reach.py</code></td><td>Forward jump lengthening and OMF object patching for Delphi/BP linking</td></tr>
+          <tr><td><code>omf.py</code>, <code>link.py</code></td><td>16-bit OMF record parsing, fixup masking, and symbol linking</td></tr>
+          <tr><td><code>editions.py</code>, <code>callees.py</code>, <code>oracle.py</code></td><td>Multi-edition text placement, relocation target verification, and oracle checks</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      Extracted from <a href="https://github.com/maci0/holidaydecomp">holidaydecomp</a>.
+      Built for byte-identical 16-bit Borland Pascal &amp; Delphi 1 reconstruction workflows.
+    </footer>
+  </main>
+</body>
+</html>
