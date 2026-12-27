@@ -80,6 +80,12 @@
       justify-content: flex-start;
       margin-top: 8px;
     }
+    .checks-disclosure {
+      margin-top: 8px;
+    }
+    .checks-disclosure > .win2k-console {
+      margin-top: 4px;
+    }
     .diagram-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -217,7 +223,17 @@ C:\&gt; pytest -q
 736 passed</pre>
             <div class="win2k-buttons actions-row">
               <a class="win2k-button win2k-default" href="https://github.com/maci0/pas2bcc">View on GitHub</a>
-              <a class="win2k-button" href="https://github.com/maci0/pas2bcc/releases/tag/v0.10.0">Download v0.10.0</a>
+              <span class="win2k-split">
+                <a class="win2k-button" href="https://github.com/maci0/pas2bcc/releases/tag/v0.10.0">Download v0.10.0</a>
+                <button type="button" class="win2k-button win2k-split-arrow" aria-haspopup="menu" aria-expanded="false" aria-label="More download options" data-help="Open release notes, source archives, or the full releases list."></button>
+                <ul class="win2k-menu" role="menu">
+                  <li role="none"><a class="win2k-menu-item win2k-default" role="menuitem" href="https://github.com/maci0/pas2bcc/releases/tag/v0.10.0">v0.10.0 Release Notes</a></li>
+                  <li role="none"><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/pas2bcc/archive/refs/tags/v0.10.0.tar.gz">Source Archive (.tar.gz)</a></li>
+                  <li role="none"><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/pas2bcc/archive/refs/tags/v0.10.0.zip">Source Archive (.zip)</a></li>
+                  <li class="win2k-separator" role="separator"></li>
+                  <li role="none"><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/pas2bcc/releases">All Releases</a></li>
+                </ul>
+              </span>
               <button type="button" class="win2k-button" aria-expanded="false" aria-controls="pipeline-details" data-help="Expand or collapse the fixed 6-stage build verification sequence.">Details &gt;&gt;</button>
             </div>
             <div class="win2k-details" id="pipeline-details" hidden>
@@ -235,8 +251,8 @@ C:\&gt; pytest -q
           <fieldset class="win2k-groupbox" data-help="Click any CLI entry point (or use Up/Down arrows) to inspect its command-line usage.">
             <legend>Installed CLI Entry Points</legend>
             <ul class="win2k-expandlist cli-expandlist" aria-label="Installed CLI entry points">
-              <li class="win2k-expandlist-item" aria-selected="true">
-                <button type="button" class="win2k-expandlist-head">
+              <li class="win2k-expandlist-item">
+                <button type="button" class="win2k-expandlist-head" aria-expanded="true">
                   <img src="vendor/win2kcss/icons/run.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-build</code></span>
                   <span>Build</span>
@@ -246,8 +262,8 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-build [--check] [--target NAME] [--edition NAME] [units ...]</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" aria-selected="false">
-                <button type="button" class="win2k-expandlist-head">
+              <li class="win2k-expandlist-item">
+                <button type="button" class="win2k-expandlist-head" aria-expanded="false">
                   <img src="vendor/win2kcss/icons/script.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-convert</code></span>
                   <span>Convert</span>
@@ -257,8 +273,8 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-convert [--entry-dpr APP.DPR] [--converted] [--show NAME] [units ...]</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" aria-selected="false">
-                <button type="button" class="win2k-expandlist-head">
+              <li class="win2k-expandlist-item">
+                <button type="button" class="win2k-expandlist-head" aria-expanded="false">
                   <img src="vendor/win2kcss/icons/chip.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-asmopt</code></span>
                   <span>ASM</span>
@@ -268,8 +284,8 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-asmopt [--splice] input.asm output.asm source.c</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" aria-selected="false">
-                <button type="button" class="win2k-expandlist-head">
+              <li class="win2k-expandlist-item">
+                <button type="button" class="win2k-expandlist-head" aria-expanded="false">
                   <img src="vendor/win2kcss/icons/package.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-delphify</code></span>
                   <span>OMF</span>
@@ -279,8 +295,8 @@ C:\&gt; pytest -q
                   <code class="cli-usage">pas2bcc-delphify input.obj output.obj</code>
                 </div>
               </li>
-              <li class="win2k-expandlist-item" aria-selected="false">
-                <button type="button" class="win2k-expandlist-head">
+              <li class="win2k-expandlist-item">
+                <button type="button" class="win2k-expandlist-head" aria-expanded="false">
                   <img src="vendor/win2kcss/icons/check.svg" width="16" height="16" alt="">
                   <span><code>pas2bcc-callees</code></span>
                   <span>Verify</span>
@@ -440,6 +456,13 @@ defines = ["ENGLISH", "SPLICE"]</pre>
               <li><code>PAS2BCC_WATCOM_IMAGE</code>: Open Watcom <code>wasm</code> image</li>
               <li><code>PAS2BCC_DELPHI_IMAGE</code>: Delphi 1 DCC probe image</li>
             </ul>
+            <details class="win2k-disclosure checks-disclosure" data-help="Lint, shell, type, and test commands run in CI.">
+              <summary>Validation &amp; Quality Checks</summary>
+              <pre class="win2k-console">ruff check .
+shellcheck src/pas2bcc/*.sh
+ty check src/pas2bcc
+pytest -q</pre>
+            </details>
           </fieldset>
         </div>
       </section>
