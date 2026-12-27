@@ -759,6 +759,18 @@ def intrinsic_typeinfo(tr: Translator, args: list) -> tuple[str, Type]:
     return sym, POINTER
 
 
+def intrinsic_assert(tr: Translator, args: list) -> tuple[str, Type]:
+    if len(args) not in (1, 2):
+        raise Unsupported("Assert arguments")
+    cond, _ = tr.expr(args[0], BOOLEAN)
+    if len(args) == 1:
+        tr.out.externs["SysAssert"] = "extern void SysAssert(uint8_t Cond);"
+        return f"SysAssert({cond})", Type("void", 0)
+    msg = tr.string(args[1])
+    tr.out.externs["SysAssertMsg"] = "extern void SysAssertMsg(uint8_t Cond, uint8_t *Msg);"
+    return f"SysAssertMsg({cond}, {msg})", Type("void", 0)
+
+
 def intrinsic_str_conv(tr: Translator, args: list) -> tuple[str, Type]:
     cargs = [tr.expr(a, None)[0] for a in args]
     tr.out.externs["SysStr"] = "extern void SysStr();"
@@ -1017,6 +1029,12 @@ INTRINSICS = {
         LONGINT,
         (("val", WORD), ("val", LONGINT)),
     ),
+    "msgwaitformultipleobjects": intrinsic_win_api(
+        "MsgWaitForMultipleObjects",
+        "extern uint32_t MsgWaitForMultipleObjects(uint32_t Count, void *Handles, uint8_t WaitAll, uint32_t Timeout, uint32_t WakeMask);",
+        LONGINT,
+        (("val", LONGINT), ("ref", WORD), ("val", BOOLEAN), ("val", LONGINT), ("val", LONGINT)),
+    ),
     "closehandle": intrinsic_win_api(
         "CloseHandle",
         "extern uint8_t CloseHandle(uint16_t Handle);",
@@ -1076,6 +1094,12 @@ INTRINSICS = {
         "extern uint16_t GetDC(uint16_t Hwnd);",
         WORD,
         (("val", WORD),),
+    ),
+    "getdcex": intrinsic_win_api(
+        "GetDCEx",
+        "extern uint16_t GetDCEx(uint16_t Hwnd, uint16_t ClipRgn, uint32_t Flags);",
+        WORD,
+        (("val", WORD), ("val", WORD), ("val", LONGINT)),
     ),
     "releasedc": intrinsic_win_api(
         "ReleaseDC",
@@ -1182,6 +1206,9 @@ INTRINSICS = {
     "str": intrinsic_str_conv,
     "strpas": intrinsic_strpas,
     "typeinfo": intrinsic_typeinfo,
+    "assert": intrinsic_assert,
+    "unpacktime": intrinsic_ext_api("UnpackTime", Type("void", 0)),
+    "packtime": intrinsic_ext_api("PackTime", Type("void", 0)),
     **{n.lower(): intrinsic_str_fn(n) for n in (
         "ExpandFileName", "ExtractFileDrive", "AnsiLowerCase", "AnsiUpperCase",
         "TrimLeft", "TrimRight", "ExcludeTrailingPathDelimiter", "UTF8Decode",

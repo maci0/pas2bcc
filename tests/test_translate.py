@@ -1131,5 +1131,55 @@ end.
     assert parse("unit Cond; {$IF True} {$ELSEIF False} {$ELSE} {$IFEND} interface implementation end.").name == "Cond"
 
 
+def test_segofs_assert_single_element_const_and_win32_apis(tmp_path: Path) -> None:
+    sources = {
+        "EXTRA.PAS": """unit Extra;
+interface
+procedure Demo(Wnd: HWND; var Obj: HGDIOBJ);
+implementation
+procedure FreeObj(var H: HGDIOBJ);
+begin
+  if H <> 0 then
+    DeleteObject(H);
+end;
+procedure Demo(Wnd: HWND; var Obj: HGDIOBJ);
+const
+  OneName: array[0..0] of PChar = ('Font');
+var
+  DC: HDC;
+  Font: HFONT;
+  Dummy: THandle;
+  B: Byte;
+  W: Word;
+begin
+  Font := 0;
+  FreeObj(HGDIOBJ(Font));
+  DC := GetDCEx(Wnd, 0, DCX_CACHE or DCX_CLIPCHILDREN);
+  MsgWaitForMultipleObjects(0, Dummy, False, 10, QS_ALLINPUT);
+  Mem[$B800:0] := 7;
+  B := Mem[$B800:2];
+  W := MemW[$B800:4];
+  Assert(B = 7);
+  Assert(W <> 0, 'bad');
+  ReleaseDC(Wnd, DC);
+  FreeObj(Obj);
+end;
+end.
+""",
+    }
+    text, out = _translate_unit(tmp_path, sources, "extra", "Demo")
+    assert 'static uint8_t *OneName[1] = { "Font" };' in text
+    assert "FreeObj(&Font);" in text
+    assert "GetDCEx(Wnd, 0, 2 | 8)" in text
+    assert "MsgWaitForMultipleObjects(0, &Dummy, 0, 0xA, 0xff);" in text
+    assert "(*(uint8_t *)MK_FP(0xB800, 0)) = 7;" in text
+    assert "B = (*(uint8_t *)MK_FP(0xB800, 2));" in text
+    assert "W = (*(uint16_t *)MK_FP(0xB800, 4));" in text
+    assert "SysAssert(B == 7);" in text
+    assert 'SysAssertMsg(W != 0, CODE_TEXT("bad"));' in text
+    assert "MK_FP" in out.externs
+
+
+
 
 

@@ -960,9 +960,13 @@ class Parser:
                 e = ("deref", e)
             elif self.at("[", "(."):
                 close = "]" if self.take().text == "[" else ".)"
-                idx = [self.expr()]
-                while self.accept(","):
-                    idx.append(self.expr())
+                first = self.expr()
+                if self.accept(":"):
+                    idx = [("segofs", first, self.expr())]
+                else:
+                    idx = [first]
+                    while self.accept(","):
+                        idx.append(self.expr())
                 self.expect(close)
                 e = ("index", e, idx)
             elif self.accept("("):

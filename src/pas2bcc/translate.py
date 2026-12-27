@@ -421,6 +421,8 @@ class Translator:
             if isinstance(v, str):
                 raw = v.encode("latin-1")
                 return "{ " + ", ".join(str(b) for b in raw) + " }"
+        if t.kind == "array" and t.hi == t.lo:
+            return "{ " + self.const_init(t.target, node) + " }"
         if t.kind == "record" and isinstance(node, tuple) and node[0] == "recconst":
             by_name = {k.lower(): v for k, v in node[1]}
             ordered = sorted(t.fields.items(), key=lambda kv: (kv[1][0] if kv[1][0] is not None else -1))
@@ -1193,6 +1195,18 @@ class Translator:
                 return text, t  # P^[i]: P points at the first element (see ctype)
             return f"(*{self.paren(text)})", t.target
         if kind == "index":
+            if (
+                e[1][0] == "name"
+                and (mkey := e[1][1].lower()) in ("mem", "memw", "meml")
+                and mkey not in self.scope
+                and len(e[2]) == 1
+                and e[2][0][0] == "segofs"
+            ):
+                seg, _ = self.expr(e[2][0][1], WORD)
+                ofs, _ = self.expr(e[2][0][2], WORD)
+                elem = BYTE if mkey == "mem" else WORD if mkey == "memw" else LONGINT
+                self.out.externs["MK_FP"] = "extern void *MK_FP(uint16_t Seg, uint16_t Ofs);"
+                return f"(*({scalar(elem)} *)MK_FP({seg}, {ofs}))", elem
             text, t = self.expr(e[1], None)
             if t.kind == "pointer" and t.target is not None and t.target.kind == "array":
                 t = t.target  # declared as a pointer to its first element, indexed directly
@@ -1255,6 +1269,11 @@ class Translator:
                 reg = "_BX" if "/" in indexes[0] + indexes[1] else "_DX"  # a division clobbers DX
                 text = f"({reg} = {indexes[1]}, {head}[{indexes[0]}][{reg}])"
             return text, t
+        if kind == "segofs":
+            seg, _ = self.expr(e[1], WORD)
+            ofs, _ = self.expr(e[2], WORD)
+            self.out.externs["MK_FP"] = "extern void *MK_FP(uint16_t Seg, uint16_t Ofs);"
+            return f"MK_FP({seg}, {ofs})", POINTER
         if kind == "width":
             return self.expr(e[1], want)
         if kind == "field":
