@@ -323,3 +323,42 @@ def test_asmopt_liveness_and_safety_fixes() -> None:
     ]
     out = asmopt.far_table_2d(lines)
     assert "\tdb\t81h,0C7h,12,0" in out  # 4 + 8 = 12, NOT 48!
+
+
+def test_modular_split_exports_and_obj_cache_sources(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    from pas2bcc import c_build, intrinsics, translate, vcl
+
+    # Backward-compatible re-exports on translate and asmopt
+    assert translate.Unsupported is intrinsics.Unsupported
+    assert translate.INTRINSICS is intrinsics.INTRINSICS
+    assert translate.ZERO_ARG_INTRINSICS is intrinsics.ZERO_ARG_INTRINSICS
+    assert callable(vcl.vcl_assign) and callable(vcl.vcl_member) and callable(vcl.vcl_method)
+    for name in ("far_args", "long_right_first", "enclosing_frame_kept", "rotate_loops", "table_first"):
+        assert callable(getattr(asmopt, name))
+
+    # c_build .obj cache key covers all asmopt*.py submodules
+    names = {p.name for p in c_build._obj_cache_sources()}
+    assert {
+        "asmopt.py",
+        "asmopt_arith.py",
+        "asmopt_flow.py",
+        "asmopt_index.py",
+        "asmopt_pointers.py",
+        "reach.py",
+        "delphify.py",
+    } <= names
+
+    # Standalone script execution works even with PYTHONPATH cleared
+    in_asm = tmp_path / "in.asm"
+    out_asm = tmp_path / "out.asm"
+    src_c = tmp_path / "src.c"
+    in_asm.write_text("F\tproc\tfar\n\tmov\tax,1\n\tret\t\nF\tendp\n")
+    src_c.write_text("int far pascal F(void);\n")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    subprocess.run([sys.executable, str(Path(asmopt.__file__).resolve()), str(in_asm), str(out_asm), str(src_c)],
+                   check=True, env=env)
+    assert out_asm.is_file()

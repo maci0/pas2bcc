@@ -61,7 +61,7 @@ Configured via `ProjectConfig` (`pas2bcc.config.load_config`), optional `pas2bcc
 ## Modules
 
 - **Config/NE**: `config.py`, `sources.py`, `ne.py`
-- **Parse/Translate**: `pascal.py`, `sema.py`, `translate.py`, `convert.py`
+- **Parse/Translate**: `pascal.py`, `sema.py`, `translate.py`, `intrinsics.py`, `vcl.py`, `convert.py`
 - **C Lowering**: `objects.py`, `based.py`, `sums.py`, `arms.py`, `results.py`, `locals.py`, `loops.py`, `cases.py`, `stores.py`, `operands.py`, `cells.py`
-- **Build/OMF**: `filler.py`, `c_build.py`, `asmopt.py`, `reach.py`, `delphify.py`, `omf.py`, `link.py`
+- **Build/OMF**: `filler.py`, `c_build.py`, `asmopt.py`, `asmopt_pointers.py`, `asmopt_arith.py`, `asmopt_index.py`, `asmopt_flow.py`, `reach.py`, `delphify.py`, `omf.py`, `link.py`
 - **Verify/Editions**: `editions.py`, `callees.py`, `oracle.py`

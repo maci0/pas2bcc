@@ -380,20 +380,20 @@ C:\&gt; pytest -q
                     <td data-col="modules"><code>pascal.py</code>, <code>sema.py</code></td>
                     <td data-col="role">Delphi 1 Pascal lexer, parser, AST, and <code>{$A+}</code> type/scope layout</td>
                   </tr>
-                  <tr data-icon="script.svg" data-count="2">
+                  <tr data-icon="script.svg" data-count="4">
                     <th scope="row">3. Translate</th>
-                    <td data-col="modules"><code>translate.py</code>, <code>convert.py</code></td>
-                    <td data-col="role">Pascal -&gt; C89 translator and variant-searching driver</td>
+                    <td data-col="modules"><code>translate.py</code>, <code>intrinsics.py</code>, <code>vcl.py</code>, <code>convert.py</code></td>
+                    <td data-col="role">Pascal -&gt; C89 translator, built-in/API intrinsics, VCL lowering, and variant-searching driver</td>
                   </tr>
                   <tr data-icon="chip.svg" data-count="11">
                     <th scope="row">4. C Lowering</th>
                     <td data-col="modules"><code>objects.py</code>, <code>based.py</code>, <code>sums.py</code>, <code>arms.py</code>, <code>results.py</code>, <code>locals.py</code>, <code>loops.py</code>, <code>cases.py</code>, <code>stores.py</code>, <code>operands.py</code>, <code>cells.py</code></td>
                     <td data-col="role">11 source-to-source passes shaping Borland C89 into Delphi 1 evaluation order and frame layout</td>
                   </tr>
-                  <tr data-icon="run.svg" data-count="7">
+                  <tr data-icon="run.svg" data-count="11">
                     <th scope="row">5. Build &amp; OMF</th>
-                    <td data-col="modules"><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
-                    <td data-col="role">Unit rewriting, compilation orchestration, peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
+                    <td data-col="modules"><code>filler.py</code>, <code>c_build.py</code>, <code>asmopt.py</code>, <code>asmopt_pointers.py</code>, <code>asmopt_arith.py</code>, <code>asmopt_index.py</code>, <code>asmopt_flow.py</code>, <code>reach.py</code>, <code>delphify.py</code>, <code>omf.py</code>, <code>link.py</code></td>
+                    <td data-col="role">Unit rewriting, compilation orchestration, modular peephole ASM optimizer, jump widening, OMF patching &amp; relocation linking</td>
                   </tr>
                   <tr data-icon="check.svg" data-count="3">
                     <th scope="row">6. Verify</th>

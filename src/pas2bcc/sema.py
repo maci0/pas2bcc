@@ -278,6 +278,7 @@ BUILTIN_CONSTS: dict[str, tuple[int, Type]] = {
     "default_charset": (1, BYTE), "ansi_charset": (0, BYTE), "out_default_precis": (0, BYTE),
     "clip_default_precis": (0, BYTE), "default_quality": (0, BYTE), "antialiased_quality": (4, BYTE),
     "default_pitch": (0, BYTE), "vrefresh": (116, INTEGER),
+    "tmpf_fixed_pitch": (1, BYTE), "tmpf_vector": (2, BYTE), "tmpf_truetype": (4, BYTE), "tmpf_device": (8, BYTE),
     "movefile_replace_existing": (1, LONGINT), "movefile_copy_allowed": (2, LONGINT),
     "gwl_style": (-16, INTEGER), "gwl_exstyle": (-20, INTEGER), "gwl_wndproc": (-4, INTEGER), "gwl_userdata": (-21, INTEGER),
     "still_active": (259, LONGINT), "wait_failed": (-1, LONGINT),

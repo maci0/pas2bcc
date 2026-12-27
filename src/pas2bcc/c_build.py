@@ -189,6 +189,11 @@ def unit_segment(source: Path, original_exe: Path | None = None) -> bytes:
     return german_segment(int(first[1], 16) >> 16, original_exe=original_exe) if first else b""
 
 
+def _obj_cache_sources(package_dir: Path = PACKAGE_DIR) -> list[Path]:
+    """Return every backend Python file that affects `.asm` -> `.obj` lowering."""
+    return [*sorted(package_dir.glob("asmopt*.py")), package_dir / "reach.py", package_dir / "delphify.py"]
+
+
 def compile_unit(
     root: Path,
     source: Path,
@@ -208,7 +213,6 @@ def compile_unit(
     borland_flags = list(cfg.borland_flags)
     bcc_asm = PACKAGE_DIR / "bcc-asm.sh"
     asmopt_py = PACKAGE_DIR / "asmopt.py"
-    reach_py = PACKAGE_DIR / "reach.py"
     delphify_py = PACKAGE_DIR / "delphify.py"
 
     stem = name + "".join(f"-{d[0].lower()}" for d in defines)
@@ -266,7 +270,7 @@ def compile_unit(
             partial = kept.with_suffix(tmp_tag)
             shutil.copyfile(work / f"{stem}.asm", partial)
             partial.replace(kept)
-    key = "\0".join([inputs, watcom_image, *(p.read_text() for p in (asmopt_py, reach_py, delphify_py))])
+    key = "\0".join([inputs, watcom_image, *(p.read_text() for p in _obj_cache_sources())])
     built = cache / f"{hashlib.sha256(key.encode()).hexdigest()}.obj" if cache is not None else None
     if built is not None and built.is_file():
         shutil.copyfile(built, work / f"{stem}.obj")  # callees.py reads the objects from work
